@@ -55,6 +55,30 @@ public class Welt
     /** Durchschnittliche Lebensdauer in Jahren (jedes Tier bekommt 60–120 % davon). */
     public static final float HASE_LEBENSDAUER_JAHRE = 4f;
     public static final float FUCHS_LEBENSDAUER_JAHRE = 5f;
+    /** Ab diesem Alter (in Jahren) ist ein Tier erwachsen. */
+    public static final float HASE_ERWACHSEN_JAHRE = 0.4f;    // ca. 5 Monate
+    public static final float FUCHS_ERWACHSEN_JAHRE = 0.75f;  // ca. 9 Monate
+
+    // ---------- Nachwuchs ----------
+    /** Höchstzahl Hasen (Rechenleistung) – darüber werden keine Hasen mehr geboren. */
+    public static final int MAX_HASEN = 200;
+    /** So lange liegt ein Junghase still in der Sasse (200 Ticks = 10 s). */
+    public static final int LIEGE_TICKS = 200;
+    /** Aus dieser Nähe entdeckt ein Fuchs einen liegenden Junghasen (Tarnung, Meter). */
+    public static final float JUNGHASE_SICHTWEITE = 2f;
+    /** Energie eines neugeborenen Tieres. */
+    public static final float JUNGE_START_ENERGIE = 60f;
+
+    // PLATZHALTER bis Stufe 4: Jeder erwachsene, satte Hase kann im Frühling/Sommer
+    // Junge bekommen – noch ohne Geschlechter, Partner und Trächtigkeit.
+    /** Chance pro Tick, Junge zu bekommen (im Schnitt ca. alle 500 Ticks = 25 s). */
+    public static final float WURF_WAHRSCHEINLICHKEIT = 0.002f;
+    /** Mindestabstand zwischen zwei Würfen (400 Ticks = 2 Monate). */
+    public static final int WURF_ABSTAND = 400;
+    /** Nur wer mindestens so viel Energie hat, bekommt Junge. */
+    public static final float WURF_MIN_ENERGIE = 60f;
+    /** So viel Energie kostet die Mutter jedes Junge. */
+    public static final float WURF_KOSTEN_PRO_JUNGEM = 6f;
 
     /** So nah muss ein Fuchs an einem Hasen sein, um ihn zu fangen (Meter). */
     public static final float FANG_RADIUS = 1.0f;
@@ -83,6 +107,8 @@ public class Welt
     private int gefressen = 0;
     private int verhungert = 0;
     private int altersschwach = 0;
+    private int verwaist = 0;
+    private int geboren = 0;
 
     public Welt()
     {
@@ -218,17 +244,70 @@ public class Welt
             ? 50f + zufall.nextFloat() * 50f
             : 60f + zufall.nextFloat() * 40f;
 
-        // Lebensdauer: jedes Tier bekommt 60–120 % der durchschnittlichen Lebensdauer
-        float jahre = art == Art.HASE ? HASE_LEBENSDAUER_JAHRE : FUCHS_LEBENSDAUER_JAHRE;
-        t.maxAlterTicks = (long) (jahre * Kalender.TICKS_PRO_JAHR * (0.6f + 0.6f * zufall.nextFloat()));
+        t.maxAlterTicks = zufaelligeLebensdauer(art);
 
-        // Der Startbestand ist schon unterschiedlich alt (0–40 % seiner Lebensdauer),
+        // Der Startbestand ist schon erwachsen und unterschiedlich alt,
         // sonst würden alle Starttiere im selben Jahr an Altersschwäche sterben
-        long startAlter = (long) (zufall.nextFloat() * 0.4f * t.maxAlterTicks);
+        long startAlter = erwachsenTicks(art) + (long) (zufall.nextFloat() * 0.3f * t.maxAlterTicks);
         t.geborenTick = tick - startAlter;
+        t.erwachsenAbTick = t.geborenTick + erwachsenTicks(art);
 
         tiere.put(t.id, t);
         return t.id;
+    }
+
+    /**
+     * Legt den Körper eines neugeborenen Tieres neben der Mutter an.
+     * Noch NICHT in 'tiere' eintragen – das macht tick() nach der Schleife
+     * (während man über eine Map läuft, darf man nichts hinzufügen).
+     */
+    private Tier jungesTier(Tier mutter)
+    {
+        // Etwas neben der Mutter, aber auf der Karte
+        float x = Math.max(0, Math.min(breite(), mutter.x + (zufall.nextFloat() - 0.5f)));
+        float y = Math.max(0, Math.min(hoehe(), mutter.y + (zufall.nextFloat() - 0.5f)));
+
+        Tier j = new Tier(naechsteId++, mutter.art, x, y);
+        j.mutterId = mutter.id;
+        j.energie = JUNGE_START_ENERGIE;
+        j.maxAlterTicks = zufaelligeLebensdauer(mutter.art);
+        j.geborenTick = tick;
+        j.erwachsenAbTick = tick + erwachsenTicks(mutter.art);
+
+        if (mutter.art == Art.HASE)
+            j.liegtBisTick = tick + LIEGE_TICKS;   // erst mal still liegen
+        else
+        {
+            j.bauX = mutter.bauX;                  // Fuchswelpen wohnen im Bau der Mutter (Stufe 5)
+            j.bauY = mutter.bauY;
+        }
+        return j;
+    }
+
+    /** Lebensdauer in Ticks: 60–120 % des Durchschnitts der Art. */
+    private long zufaelligeLebensdauer(Art art)
+    {
+        float jahre = art == Art.HASE ? HASE_LEBENSDAUER_JAHRE : FUCHS_LEBENSDAUER_JAHRE;
+        return (long) (jahre * Kalender.TICKS_PRO_JAHR * (0.6f + 0.6f * zufall.nextFloat()));
+    }
+
+    /** Wie viele Ticks ein Tier dieser Art braucht, bis es erwachsen ist. */
+    private static long erwachsenTicks(Art art)
+    {
+        float jahre = art == Art.HASE ? HASE_ERWACHSEN_JAHRE : FUCHS_ERWACHSEN_JAHRE;
+        return (long) (jahre * Kalender.TICKS_PRO_JAHR);
+    }
+
+    /** Liegt das Tier gerade still in der Sasse (Junghase in der Liegephase)? */
+    private boolean liegt(Tier t)
+    {
+        return tick < t.liegtBisTick;
+    }
+
+    /** Ist das Tier schon erwachsen? */
+    private boolean erwachsen(Tier t)
+    {
+        return tick >= t.erwachsenAbTick;
     }
 
     /**
@@ -275,6 +354,12 @@ public class Welt
         Tier t = tiere.get(id);
         if (t == null)
             return;
+        if (liegt(t))
+        {
+            // Ein Junghase in der Liegephase kann noch nicht laufen -> "Ziel = hier"
+            x = t.x;
+            y = t.y;
+        }
         t.zielX = Math.max(0, Math.min(breite(), x)); // nicht aus der Welt laufen
         t.zielY = Math.max(0, Math.min(hoehe(), y));
         t.unterwegs = true;
@@ -321,13 +406,13 @@ public class Welt
      * Ein Hase frisst einen Tick lang Gras an seiner Position.
      * Das Gras in der Zelle nimmt ab (sichtbare Fraßspur), die Energie steigt.
      *
-     * @return false, wenn kein lebender Hase, im Busch oder kein Gras da
+     * @return false, wenn kein lebender Hase, im Busch, liegender Junghase oder kein Gras da
      */
     public boolean fressen(int id)
     {
         Tier t = tiere.get(id);
-        if (t == null || t.art != Art.HASE || istHecke(t.x, t.y))
-            return false;
+        if (t == null || t.art != Art.HASE || istHecke(t.x, t.y) || liegt(t))
+            return false;   // liegende Junghasen werden gesäugt, fressen noch kein Gras
 
         int sx = zelleX(t.x), sy = zelleY(t.y);
         float menge = Math.min(BISS, vegetation[sx][sy]);
@@ -349,6 +434,7 @@ public class Welt
      * - nur im eigenen Sichtradius
      * - Füchse sehen keine Hasen, die im Busch sitzen
      * - Hasen sehen einen lauernden Fuchs nur aus nächster Nähe
+     * - Füchse sehen einen liegenden Junghasen nur aus nächster Nähe (Tarnung)
      */
     private boolean kannSehen(Tier betrachter, Tier o)
     {
@@ -360,6 +446,8 @@ public class Welt
         if (betrachter.art == Art.FUCHS && o.art == Art.HASE && istHecke(o.x, o.y))
             return false;
         if (betrachter.art == Art.HASE && o.art == Art.FUCHS && o.lauert && d > LAUER_SICHTWEITE)
+            return false;
+        if (betrachter.art == Art.FUCHS && o.art == Art.HASE && liegt(o) && d > JUNGHASE_SICHTWEITE)
             return false;
         return true;
     }
@@ -442,7 +530,8 @@ public class Welt
         boolean imBusch = istHecke(t.x, t.y);
         float grasHier = imBusch ? 0f : vegetation[zelleX(t.x)][zelleY(t.y)];
 
-        return new Wahrnehmung(true, t.x, t.y, t.energie, jahreszeit(), imBusch, grasHier,
+        return new Wahrnehmung(true, t.x, t.y, t.energie, jahreszeit(), liegt(t), erwachsen(t),
+            imBusch, grasHier,
             heckeX, heckeY, futterX, futterY,
             List.copyOf(gesehen), List.copyOf(buesche));
     }
@@ -533,14 +622,16 @@ public class Welt
         }
 
         // 3c. Stoffwechsel: alle Tiere werden hungrig
+        //     (außer liegende Junghasen – die werden von der Mutter gesäugt)
         for (Tier t : tiere.values())
         {
+            if (liegt(t))
+                continue;
             float hunger = t.art == Art.HASE ? HASE_HUNGER : FUCHS_HUNGER;
             t.energie = Math.max(0f, t.energie - hunger);
         }
 
-        // 4. Tote entfernen: verhungert (Energie 0) oder altersschwach
-        //    (Neugeborene einfügen kommt in Stufe 3)
+        // 4a. Tote entfernen: verhungert (Energie 0) oder altersschwach
         List<TickErgebnis.Todesfall> gestorben = new ArrayList<>();
         Iterator<Tier> it = tiere.values().iterator();
         while (it.hasNext())
@@ -566,7 +657,78 @@ public class Welt
             }
         }
 
-        return new TickErgebnis(angekommen, unterbrochen, gestorben);
+        // 4b. Verwaist: Ist die Mutter tot (gefressen, verhungert, alt), sterben ihre
+        //     Junghasen, solange sie noch in der Liegephase sind – niemand säugt sie mehr.
+        //     (Extra Durchlauf, damit die Mutter sicher schon entfernt ist.)
+        it = tiere.values().iterator();
+        while (it.hasNext())
+        {
+            Tier t = it.next();
+            if (liegt(t) && !tiere.containsKey(t.mutterId))
+            {
+                it.remove();
+                verwaist++;
+                gestorben.add(new TickErgebnis.Todesfall(t.id, t.art, "verwaist"));
+            }
+        }
+
+        // 4c. Neugeborene einfügen
+        List<TickErgebnis.Geburt> neu = new ArrayList<>();
+        List<Tier> junge = new ArrayList<>();
+        int hasen = anzahl(Art.HASE);
+        for (Tier t : tiere.values())
+        {
+            if (!kannWerfen(t, hasen))
+                continue;
+
+            int wurf = 1 + zufall.nextInt(3);              // 1 bis 3 Junge
+            wurf = Math.min(wurf, MAX_HASEN - hasen);      // Obergrenze beachten
+            for (int i = 0; i < wurf; i++)
+            {
+                Tier j = jungesTier(t);
+                junge.add(j);
+                neu.add(new TickErgebnis.Geburt(j.id, j.art, t.id));
+            }
+            hasen += wurf;
+            t.energie -= wurf * WURF_KOSTEN_PRO_JUNGEM;
+            t.letzterWurfTick = tick;
+        }
+        for (Tier j : junge)
+            tiere.put(j.id, j);   // erst jetzt, nach der Schleife
+        geboren += junge.size();
+
+        return new TickErgebnis(angekommen, unterbrochen, gestorben, neu);
+    }
+
+    /**
+     * PLATZHALTER bis Stufe 4: Bekommt dieser Hase jetzt Junge?
+     * Erwachsen, satt, Frühling/Sommer, letzter Wurf lange genug her,
+     * Platz für weitere Hasen – und dann ein bisschen Zufall.
+     *
+     * @param hasen wie viele Hasen es gerade gibt (inklusive der eben Geborenen)
+     */
+    private boolean kannWerfen(Tier t, int hasen)
+    {
+        if (t.art != Art.HASE || !erwachsen(t))
+            return false;
+        Jahreszeit jz = jahreszeit();
+        if (jz != Jahreszeit.FRUEHLING && jz != Jahreszeit.SOMMER)
+            return false;
+        if (t.energie < WURF_MIN_ENERGIE || tick - t.letzterWurfTick < WURF_ABSTAND)
+            return false;
+        if (hasen >= MAX_HASEN)
+            return false;
+        return zufall.nextFloat() < WURF_WAHRSCHEINLICHKEIT;
+    }
+
+    /** Wie viele Tiere dieser Art gerade leben. */
+    private int anzahl(Art art)
+    {
+        int n = 0;
+        for (Tier t : tiere.values())
+            if (t.art == art)
+                n++;
+        return n;
     }
 
     // ------------------------------------------------------------------
@@ -614,6 +776,8 @@ public class Welt
         // Positionen nach Art getrennt sammeln
         List<Float> hasen = new ArrayList<>();
         List<Boolean> versteckt = new ArrayList<>();
+        List<Boolean> jung = new ArrayList<>();
+        List<Boolean> liegend = new ArrayList<>();
         List<Float> fuechse = new ArrayList<>();
         List<Boolean> lauernd = new ArrayList<>();
         List<Float> baue = new ArrayList<>();
@@ -624,6 +788,8 @@ public class Welt
                 hasen.add(t.x);
                 hasen.add(t.y);
                 versteckt.add(istHecke(t.x, t.y));
+                jung.add(!erwachsen(t));
+                liegend.add(liegt(t));
             }
             else
             {
@@ -636,9 +802,9 @@ public class Welt
         }
 
         return new Schnappschuss(tick, veg, hk,
-            zuArray(hasen), zuBoolArray(versteckt),
-            zuArray(fuechse), zuBoolArray(lauernd),
-            zuArray(baue), gefressen, verhungert, altersschwach, pausiert, tempo);
+            zuArray(hasen), zuBoolArray(versteckt), zuBoolArray(jung), zuBoolArray(liegend),
+            zuArray(fuechse), zuBoolArray(lauernd), zuArray(baue),
+            geboren, gefressen, verhungert, altersschwach, verwaist, pausiert, tempo);
     }
 
     private static float[] zuArray(List<Float> liste)

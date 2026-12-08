@@ -38,6 +38,18 @@ class Tier
     /** Wie alt dieses Tier höchstens wird (in Ticks) – für jedes Tier etwas anders. */
     long maxAlterTicks = Long.MAX_VALUE;
 
+    /** Ab diesem Tick ist das Tier erwachsen (vorher Jungtier, kann sich nicht fortpflanzen). */
+    long erwachsenAbTick = 0;
+
+    /** Bis zu diesem Tick liegt ein Junghase still in der Sasse (Liegephase). */
+    long liegtBisTick = 0;
+
+    /** ID der Mutter (-1 = Tier aus dem Startbestand). */
+    int mutterId = -1;
+
+    /** Wann das Tier zuletzt Junge bekommen hat. */
+    long letzterWurfTick = Long.MIN_VALUE / 2;
+
     Tier(int id, Art art, float x, float y)
     {
         this.id = id;

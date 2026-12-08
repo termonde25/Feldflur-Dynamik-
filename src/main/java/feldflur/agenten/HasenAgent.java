@@ -22,6 +22,10 @@ import jadex.requiredservice.IRequiredServiceFeature;
  *   L1 Fressen   – hungrig: Gras fressen bzw. zur besten Grasstelle laufen
  *   L2 Streifen  – sonst: ein Stück umherlaufen (später: Partner suchen)
  *
+ * Davor steht noch ein Instinkt für Junghasen in der Liegephase:
+ * still liegen und sich auf die Tarnung verlassen – auch wenn ein Fuchs
+ * kommt (Wegrennen könnten sie noch gar nicht). Das unterdrückt alle Schichten.
+ *
  * Hunger gegen Angst: Ein hungriger Hase verlässt den Busch zum Fressen –
  * aber nur, solange kein Fuchs in Sicht ist (L0 steht über L1).
  */
@@ -35,9 +39,27 @@ public class HasenAgent
     /** ... und frisst dann am Stück, bis er so satt ist (Hysterese). */
     private static final float SATT = 95f;
 
+    /** Kennzeichen für "noch keine ID – erst bei der Umwelt anmelden". */
+    private static final int NEU = -1;
+
     private final Random zufall = new Random();
     private IUmweltDienst umwelt;
     private int id;
+
+    /** Hase aus dem Startbestand: meldet sich selbst bei der Umwelt an. */
+    public HasenAgent()
+    {
+        this(NEU);
+    }
+
+    /**
+     * Neugeborener Hase: Die Welt hat seinen Körper schon angelegt,
+     * der UmweltAgent startet nur noch das "Gehirn" mit der fertigen ID.
+     */
+    public HasenAgent(int id)
+    {
+        this.id = id;
+    }
 
     /** Frisst er gerade? (damit er nicht nach einem Bissen wieder aufhört) */
     private boolean amFressen = false;
@@ -46,7 +68,8 @@ public class HasenAgent
     protected void start(IComponent agent)
     {
         umwelt = agent.getFeature(IRequiredServiceFeature.class).getLocalService(IUmweltDienst.class);
-        id = umwelt.anmelden(Art.HASE).get();
+        if (id == NEU)
+            id = umwelt.anmelden(Art.HASE).get();
 
         IExecutionFeature exe = agent.getFeature(IExecutionFeature.class);
         exe.scheduleStep(new Runnable()
@@ -62,13 +85,25 @@ public class HasenAgent
                 }
 
                 // 2.+3. Schichten von oben nach unten: die erste zuständige handelt
-                if (!schichtFliehen(w))
+                if (w.liegt())
+                    stillLiegen(w);   // Junghase: unterdrückt alle Schichten
+                else if (!schichtFliehen(w))
                     if (!schichtFressen(w))
                         schichtStreifen(w);
 
                 exe.scheduleStep(this);
             }
         });
+    }
+
+    /**
+     * Liegephase: ein Tick lang still liegen (sich "drücken").
+     * Echte Junghasen tun genau das: Sie haben fast keinen Geruch,
+     * sind gut getarnt und bleiben selbst dann liegen, wenn ein Fuchs vorbeikommt.
+     */
+    private void stillLiegen(Wahrnehmung w)
+    {
+        umwelt.bewegeZu(id, w.x(), w.y()).get();
     }
 
     /** L0: Überleben geht vor. @return true, wenn diese Schicht gehandelt hat */

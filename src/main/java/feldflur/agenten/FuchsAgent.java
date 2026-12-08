@@ -92,6 +92,9 @@ public class FuchsAgent
      */
     private static final float DECKUNGS_RAND = 1f;
 
+    /** Kennzeichen für "noch keine ID – erst bei der Umwelt anmelden". */
+    private static final int NEU = -1;
+
     private final Random zufall = new Random();
     private IUmweltDienst umwelt;
     private int id;
@@ -114,11 +117,27 @@ public class FuchsAgent
     /** Aktuelles Suchziel im Revier (NaN = noch keins). */
     private float suchZielX = Float.NaN, suchZielY = Float.NaN;
 
+    /** Fuchs aus dem Startbestand: meldet sich selbst bei der Umwelt an. */
+    public FuchsAgent()
+    {
+        this(NEU);
+    }
+
+    /**
+     * Neugeborener Fuchs (ab Stufe 5): Die Welt hat seinen Körper schon angelegt,
+     * der UmweltAgent startet nur noch das "Gehirn" mit der fertigen ID.
+     */
+    public FuchsAgent(int id)
+    {
+        this.id = id;
+    }
+
     @OnStart
     protected void start(IComponent agent)
     {
         umwelt = agent.getFeature(IRequiredServiceFeature.class).getLocalService(IUmweltDienst.class);
-        id = umwelt.anmelden(Art.FUCHS).get();
+        if (id == NEU)
+            id = umwelt.anmelden(Art.FUCHS).get();
 
         // Der Fuchs startet an seinem Bau und merkt sich, wo der ist
         Wahrnehmung erste = umwelt.wasIstInMeinerNaehe(id).get();

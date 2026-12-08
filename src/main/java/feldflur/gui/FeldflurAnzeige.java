@@ -25,7 +25,7 @@ import jadex.core.IComponentHandle;
  *
  * Aufteilung des Fensters:
  *   oben  – das Feld (100 x 60 m), Grasfarbe je nach Jahreszeit
- *   unten – schmale Statusleiste mit Datum, Zahlen und Tastenhilfe
+ *   unten – Statusleiste (2 Zeilen): Datum, Bestand, Tastenhilfe / Geburten, Tote
  *
  * Tasten:
  *   Leertaste – Pause an/aus
@@ -34,7 +34,7 @@ import jadex.core.IComponentHandle;
 public class FeldflurAnzeige extends ApplicationAdapter
 {
     /** Höhe der Statusleiste in Pixeln (Start.java macht das Fenster entsprechend höher). */
-    public static final int LEISTE_HOEHE = 30;
+    public static final int LEISTE_HOEHE = 46;   // zwei Textzeilen
 
     private final SchnappschussKanal kanal;
 
@@ -149,16 +149,30 @@ public class FeldflurAnzeige extends ApplicationAdapter
         for (int i = 0; i < b.length; i += 2)
             stift.rect(b[i] - 0.9f, b[i + 1] - 0.9f, 1.8f, 1.8f);
 
-        // Hasen: braun auf dem Feld, hell sandfarben wenn im Busch versteckt
+        // Hasen: braun auf dem Feld, hell sandfarben wenn im Busch versteckt.
+        // Größe: Erwachsene groß, Jungtiere kleiner, liegende Junghasen winzig und graubraun.
         float[] h = s.hasenXY();
         boolean[] versteckt = s.hasenVersteckt();
+        boolean[] jung = s.hasenJung();
+        boolean[] liegt = s.hasenLiegt();
         for (int i = 0; i < versteckt.length; i++)
         {
-            if (versteckt[i])
-                stift.setColor(0.95f, 0.85f, 0.6f, 1);   // versteckt
+            float radius = 0.8f;
+            if (liegt[i])
+            {
+                stift.setColor(0.45f, 0.40f, 0.30f, 1);  // getarnt in der Sasse
+                radius = 0.45f;
+            }
             else
-                stift.setColor(0.55f, 0.35f, 0.15f, 1);  // offen sichtbar
-            stift.circle(h[i * 2], h[i * 2 + 1], 0.8f, 12);
+            {
+                if (versteckt[i])
+                    stift.setColor(0.95f, 0.85f, 0.6f, 1);   // versteckt
+                else
+                    stift.setColor(0.55f, 0.35f, 0.15f, 1);  // offen sichtbar
+                if (jung[i])
+                    radius = 0.55f;
+            }
+            stift.circle(h[i * 2], h[i * 2 + 1], radius, 12);
         }
 
         // Füchse: rot; auf der Lauer dunkelrot und kleiner (geduckt)
@@ -209,32 +223,45 @@ public class FeldflurAnzeige extends ApplicationAdapter
             1);
     }
 
-    /** Schmale Statusleiste unter dem Feld – in Pixeln. */
+    /** Statusleiste unter dem Feld (zwei Zeilen) – in Pixeln. */
     private void zeichneLeiste(Schnappschuss s, int breite)
     {
-        // Links: Datum, Bestand und Todesursachen
-        String links = String.format(
-            "Jahr %d  %s (%s)     Hasen %d   Fuechse %d     Tote: %d gefressen, %d verhungert, %d alt",
+        int hasen = s.hasenXY().length / 2;
+        int jungeHasen = 0;
+        for (boolean j : s.hasenJung())
+            if (j)
+                jungeHasen++;
+
+        // Zeile 1 links: Datum und Bestand
+        String oben = String.format(
+            "Jahr %d  %s (%s)      Hasen %d (davon %d jung)    Fuechse %d",
             Kalender.jahr(s.tick()),
             Kalender.monatsName(s.tick()),
             Kalender.jahreszeit(s.tick()).anzeige,
-            s.hasenXY().length / 2,
-            s.fuchsXY().length / 2,
-            s.gefressen(), s.verhungert(), s.altersschwach());
+            hasen, jungeHasen,
+            s.fuchsXY().length / 2);
 
-        // Rechts: Zustand und kurze Tastenhilfe
+        // Zeile 2 links: Geburten und Todesursachen
+        String unten = String.format(
+            "Geboren %d      Tote: %d gefressen, %d verhungert, %d alt, %d verwaist",
+            s.geboren(), s.gefressen(), s.verhungert(), s.altersschwach(), s.verwaist());
+
+        // Zeile 1 rechts: Zustand und kurze Tastenhilfe
         String zustand = s.pausiert() ? "PAUSE" : "x" + s.tempo();
         String rechts = zustand + "    Leertaste: Pause   1/2/3: Tempo";
-
-        // y = Oberkante des Textes -> so wird er senkrecht mittig
-        float y = LEISTE_HOEHE / 2f + schrift.getCapHeight() / 2f;
         textMass.setText(schrift, rechts);
+
+        // y = Oberkante des Textes; zwei Zeilen gleichmäßig verteilt
+        float zeilenAbstand = LEISTE_HOEHE / 2f;
+        float yOben = LEISTE_HOEHE - zeilenAbstand / 2f + schrift.getCapHeight() / 2f;
+        float yUnten = zeilenAbstand / 2f + schrift.getCapHeight() / 2f;
 
         leistenKamera.update();
         textStift.setProjectionMatrix(leistenKamera.combined);
         textStift.begin();
-        schrift.draw(textStift, links, 12, y);
-        schrift.draw(textStift, rechts, breite - textMass.width - 12, y);
+        schrift.draw(textStift, oben, 12, yOben);
+        schrift.draw(textStift, unten, 12, yUnten);
+        schrift.draw(textStift, rechts, breite - textMass.width - 12, yOben);
         textStift.end();
     }
 

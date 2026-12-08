@@ -1,13 +1,17 @@
 package feldflur.umwelt;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
+import feldflur.agenten.FuchsAgent;
+import feldflur.agenten.HasenAgent;
 import feldflur.welt.Art;
 import feldflur.welt.TickErgebnis;
 import feldflur.welt.Wahrnehmung;
 import feldflur.welt.Welt;
 import jadex.core.IComponent;
+import jadex.core.IComponentManager;
 import jadex.execution.IExecutionFeature;
 import jadex.future.Future;
 import jadex.future.IFuture;
@@ -70,6 +74,9 @@ public class UmweltAgent implements IUmweltDienst
                         System.out.println((tod.art() == Art.HASE ? "Hase " : "Fuchs ")
                             + tod.id() + " ist " + tod.ursache() + ".");
                     }
+
+                    // Geboren -> den Körper gibt es schon, jetzt das "Gehirn" dazu starten
+                    starteNeugeborene(ergebnis);
                 }
                 // Bei Pause passiert in der Welt nichts: Alle Tiere warten auf ihre
                 // Futures und stehen deshalb still. Die Anzeige läuft aber weiter.
@@ -81,6 +88,29 @@ public class UmweltAgent implements IUmweltDienst
                 exe.scheduleStep(this);                         // nächsten Tick einplanen
             }
         });
+    }
+
+    /**
+     * Für jedes neugeborene Tier einen Agenten starten – mit der ID, die die
+     * Welt schon vergeben hat. Kein .get(): Wir warten nicht, bis der Agent
+     * läuft, sonst würde der Tick stocken. Er meldet sich ein paar ms später
+     * von selbst mit wasIstInMeinerNaehe(id).
+     */
+    private void starteNeugeborene(TickErgebnis ergebnis)
+    {
+        Map<Integer, Integer> wuerfe = new LinkedHashMap<>();   // Mutter -> Anzahl Junge
+        Map<Integer, Art> artDerMutter = new HashMap<>();
+        for (TickErgebnis.Geburt g : ergebnis.geboren())
+        {
+            Object agent = g.art() == Art.HASE ? new HasenAgent(g.id()) : new FuchsAgent(g.id());
+            IComponentManager.get().create(agent);
+            wuerfe.merge(g.mutterId(), 1, Integer::sum);   // zählt die Jungen pro Mutter
+            artDerMutter.put(g.mutterId(), g.art());
+        }
+        for (Map.Entry<Integer, Integer> wurf : wuerfe.entrySet())
+            System.out.println((artDerMutter.get(wurf.getKey()) == Art.HASE ? "Hase " : "Fuchs ")
+                + wurf.getKey() + " hat " + wurf.getValue()
+                + (wurf.getValue() == 1 ? " Junges" : " Junge") + " bekommen.");
     }
 
     // ---------- Steuerung durch die Grafik ----------
