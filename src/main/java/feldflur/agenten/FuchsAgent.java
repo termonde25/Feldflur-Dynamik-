@@ -26,6 +26,7 @@ import jadex.requiredservice.IRequiredServiceFeature;
  *   - in welchem Busch sich gerade ein Hase versteckt (falls er das gesehen hat)
  *
  * Verhalten:
+ *   RUHEN   – satt (Energie >= SATT): zum Bau gehen und dort ausruhen, keine Jagd
  *   SUCHEN  – kein Hase in Sicht: Revier in Etappen absuchen
  *   JAGEN   – Hase in Sicht: Fluchtweg abschneiden, dann zuschlagen
  *   LAUERN  – (nur manchmal) Hase ist in einen bekannten Busch geflüchtet:
@@ -50,6 +51,9 @@ public class FuchsAgent
 
     /** Suchziele halten so viel Abstand zum Kartenrand (Meter). */
     private static final float RAND = 1f;
+
+    /** Ab dieser Energie ist der Fuchs satt: Er jagt nicht, sondern ruht am Bau. */
+    private static final float SATT = 80f;
 
     // ---------- Lauern ----------
 
@@ -132,11 +136,26 @@ public class FuchsAgent
 
                 // 1. Wahrnehmen + Wissen aktualisieren
                 Wahrnehmung w = umwelt.wasIstInMeinerNaehe(id).get();
+                if (!w.lebendig())
+                {
+                    agent.terminate();   // verhungert oder altersschwach -> Agent beendet sich
+                    return;
+                }
                 lerneBuesche(w);
                 Sichtung hase = w.naechstes(Art.HASE);
 
                 // 2. Entscheiden + 3. Handeln
-                if (hase != null)
+                if (w.energie() >= SATT)
+                {
+                    // Satt: nicht jagen, sondern am Bau ausruhen (spart Hasen für später)
+                    if (versteck != null)
+                        beendeLauern("ist satt und hört auf zu lauern");
+                    letzterHaseX = Float.NaN;
+                    letzterHaseY = Float.NaN;
+                    suchZielX = Float.NaN;
+                    ruhen(w);
+                }
+                else if (hase != null)
                 {
                     letzterHaseX = hase.x();
                     letzterHaseY = hase.y();
@@ -316,6 +335,22 @@ public class FuchsAgent
     {
         float[] ziel = planRevierAbsuchen(w);
         umwelt.bewegeZu(id, ziel[0], ziel[1]).get();
+    }
+
+    /**
+     * RUHEN: zum Bau zurück und dort bleiben, bis der Hunger wiederkommt.
+     * Am Bau "wartet" er, indem er zur eigenen Position läuft (dauert einen Tick).
+     */
+    private void ruhen(Wahrnehmung w)
+    {
+        boolean amBau = Math.hypot(bauX - w.x(), bauY - w.y()) < 1f;
+        if (amBau)
+            umwelt.bewegeZu(id, w.x(), w.y()).get();   // einen Tick ausruhen
+        else
+        {
+            float[] ziel = schrittRichtung(w.x(), w.y(), bauX, bauY, SUCH_SCHRITT);
+            umwelt.bewegeZu(id, ziel[0], ziel[1]).get();
+        }
     }
 
     // ------------------------------------------------------------------

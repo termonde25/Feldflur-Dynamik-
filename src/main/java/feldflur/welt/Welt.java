@@ -1,6 +1,7 @@
 package feldflur.welt;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,17 @@ public class Welt
     /** Unter diesem Grasstand lohnt sich Fressen nicht. */
     public static final float MIN_GRAS = 0.15f;
 
+    // ---------- Fuchs-Hunger ----------
+    /** So viel Energie verliert ein Fuchs pro Tick (von 100 auf 0 in 2000 Ticks = 100 s). */
+    public static final float FUCHS_HUNGER = 0.05f;
+    /** So viel Energie bringt ein gefressener Hase. */
+    public static final float FUCHS_ENERGIE_PRO_HASE = 40f;
+
+    // ---------- Alter ----------
+    /** Durchschnittliche Lebensdauer in Jahren (jedes Tier bekommt 60–120 % davon). */
+    public static final float HASE_LEBENSDAUER_JAHRE = 4f;
+    public static final float FUCHS_LEBENSDAUER_JAHRE = 5f;
+
     /** So nah muss ein Fuchs an einem Hasen sein, um ihn zu fangen (Meter). */
     public static final float FANG_RADIUS = 1.0f;
 
@@ -69,6 +81,8 @@ public class Welt
     private int naechsteId = 1;
     private long tick = 0;
     private int gefressen = 0;
+    private int verhungert = 0;
+    private int altersschwach = 0;
 
     public Welt()
     {
@@ -198,11 +212,20 @@ public class Welt
             t.bauX = x;
             t.bauY = y;
         }
-        else
-        {
-            // Hasen starten unterschiedlich satt, damit nicht alle gleichzeitig hungrig werden
-            t.energie = 50f + zufall.nextFloat() * 50f;
-        }
+
+        // Unterschiedlich satt starten, damit nicht alle gleichzeitig hungrig werden
+        t.energie = art == Art.HASE
+            ? 50f + zufall.nextFloat() * 50f
+            : 60f + zufall.nextFloat() * 40f;
+
+        // Lebensdauer: jedes Tier bekommt 60–120 % der durchschnittlichen Lebensdauer
+        float jahre = art == Art.HASE ? HASE_LEBENSDAUER_JAHRE : FUCHS_LEBENSDAUER_JAHRE;
+        t.maxAlterTicks = (long) (jahre * Kalender.TICKS_PRO_JAHR * (0.6f + 0.6f * zufall.nextFloat()));
+
+        // Der Startbestand ist schon unterschiedlich alt (0–40 % seiner Lebensdauer),
+        // sonst würden alle Starttiere im selben Jahr an Altersschwäche sterben
+        long startAlter = (long) (zufall.nextFloat() * 0.4f * t.maxAlterTicks);
+        t.geborenTick = tick - startAlter;
 
         tiere.put(t.id, t);
         return t.id;
@@ -445,6 +468,7 @@ public class Welt
 
         tiere.remove(haseId);
         gefressen++;
+        fuchs.energie = Math.min(100f, fuchs.energie + FUCHS_ENERGIE_PRO_HASE);
         return true;
     }
 
@@ -508,12 +532,41 @@ public class Welt
             }
         }
 
-        // 3c. Stoffwechsel: Hasen werden hungrig (Verhungern kommt später)
+        // 3c. Stoffwechsel: alle Tiere werden hungrig
         for (Tier t : tiere.values())
-            if (t.art == Art.HASE)
-                t.energie = Math.max(0f, t.energie - HASE_HUNGER);
+        {
+            float hunger = t.art == Art.HASE ? HASE_HUNGER : FUCHS_HUNGER;
+            t.energie = Math.max(0f, t.energie - hunger);
+        }
 
-        return new TickErgebnis(angekommen, unterbrochen);
+        // 4. Tote entfernen: verhungert (Energie 0) oder altersschwach
+        //    (Neugeborene einfügen kommt in Stufe 3)
+        List<TickErgebnis.Todesfall> gestorben = new ArrayList<>();
+        Iterator<Tier> it = tiere.values().iterator();
+        while (it.hasNext())
+        {
+            Tier t = it.next();
+            String ursache = null;
+
+            if (t.energie <= 0f)
+            {
+                ursache = "verhungert";
+                verhungert++;
+            }
+            else if (tick - t.geborenTick > t.maxAlterTicks)
+            {
+                ursache = "altersschwach";
+                altersschwach++;
+            }
+
+            if (ursache != null)
+            {
+                it.remove();   // sicher löschen, während wir über die Map laufen
+                gestorben.add(new TickErgebnis.Todesfall(t.id, t.art, ursache));
+            }
+        }
+
+        return new TickErgebnis(angekommen, unterbrochen, gestorben);
     }
 
     // ------------------------------------------------------------------
@@ -585,7 +638,7 @@ public class Welt
         return new Schnappschuss(tick, veg, hk,
             zuArray(hasen), zuBoolArray(versteckt),
             zuArray(fuechse), zuBoolArray(lauernd),
-            zuArray(baue), gefressen, pausiert, tempo);
+            zuArray(baue), gefressen, verhungert, altersschwach, pausiert, tempo);
     }
 
     private static float[] zuArray(List<Float> liste)

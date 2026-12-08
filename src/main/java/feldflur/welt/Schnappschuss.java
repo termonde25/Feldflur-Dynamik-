@@ -10,7 +10,9 @@ public record Schnappschuss(
     float[] fuchsXY,
     boolean[] fuchsLauert,      // pro Fuchs: liegt er auf der Lauer?
     float[] bauXY,              // Fuchsbaue, gleiche Reihenfolge wie fuchsXY
-    int gefressen,
+    int gefressen,              // Todesursachen, seit Start gezählt
+    int verhungert,
+    int altersschwach,
     boolean pausiert,           // Simulation angehalten?
     int tempo)                  // Zeitraffer: 1, 2 oder 5
 {

@@ -61,6 +61,15 @@ public class UmweltAgent implements IUmweltDienst
                         melde(id, true);
                     for (int id : ergebnis.unterbrochen())
                         melde(id, false);
+
+                    // Gestorben -> wartendes Future mit false erfüllen. Der Agent nimmt
+                    // dann wahr, sieht "tot" und beendet sich selbst (wie beim Gefressenwerden).
+                    for (TickErgebnis.Todesfall tod : ergebnis.gestorben())
+                    {
+                        melde(tod.id(), false);
+                        System.out.println((tod.art() == Art.HASE ? "Hase " : "Fuchs ")
+                            + tod.id() + " ist " + tod.ursache() + ".");
+                    }
                 }
                 // Bei Pause passiert in der Welt nichts: Alle Tiere warten auf ihre
                 // Futures und stehen deshalb still. Die Anzeige läuft aber weiter.

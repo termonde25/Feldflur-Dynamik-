@@ -212,18 +212,19 @@ public class FeldflurAnzeige extends ApplicationAdapter
     /** Schmale Statusleiste unter dem Feld – in Pixeln. */
     private void zeichneLeiste(Schnappschuss s, int breite)
     {
-        // Links: Datum und Zahlen
-        String links = String.format("Jahr %d   %s (%s)      Hasen %d      Fuechse %d      Gefressen %d",
+        // Links: Datum, Bestand und Todesursachen
+        String links = String.format(
+            "Jahr %d  %s (%s)     Hasen %d   Fuechse %d     Tote: %d gefressen, %d verhungert, %d alt",
             Kalender.jahr(s.tick()),
             Kalender.monatsName(s.tick()),
             Kalender.jahreszeit(s.tick()).anzeige,
             s.hasenXY().length / 2,
             s.fuchsXY().length / 2,
-            s.gefressen());
+            s.gefressen(), s.verhungert(), s.altersschwach());
 
-        // Rechts: Zustand und Tastenhilfe
-        String zustand = s.pausiert() ? "PAUSE" : "Tempo x" + s.tempo();
-        String rechts = zustand + "      [Leertaste] Pause   [1/2/3] Tempo";
+        // Rechts: Zustand und kurze Tastenhilfe
+        String zustand = s.pausiert() ? "PAUSE" : "x" + s.tempo();
+        String rechts = zustand + "    Leertaste: Pause   1/2/3: Tempo";
 
         // y = Oberkante des Textes -> so wird er senkrecht mittig
         float y = LEISTE_HOEHE / 2f + schrift.getCapHeight() / 2f;

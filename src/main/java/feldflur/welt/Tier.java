@@ -29,8 +29,14 @@ class Tier
     /** Wie viele Ticks der Sprint noch anhält (0 = normales Tempo). */
     int sprintTicks = 0;
 
-    /** Energie 0..100 (vorerst nur bei Hasen genutzt). */
+    /** Energie 0..100. Bei 0 verhungert das Tier. */
     float energie = 100f;
+
+    /** In welchem Tick das Tier geboren wurde (kann beim Startbestand negativ sein = schon älter). */
+    long geborenTick = 0;
+
+    /** Wie alt dieses Tier höchstens wird (in Ticks) – für jedes Tier etwas anders. */
+    long maxAlterTicks = Long.MAX_VALUE;
 
     Tier(int id, Art art, float x, float y)
     {
