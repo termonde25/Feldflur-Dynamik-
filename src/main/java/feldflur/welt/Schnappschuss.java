@@ -2,7 +2,7 @@ package feldflur.welt;
 
 /** Unveränderliche Kopie der Welt für die Grafik. */
 public record Schnappschuss(
-    long tick,
+    long tick,                  // daraus berechnet die Anzeige Jahr, Monat, Jahreszeit (Kalender)
     float[][] vegetation,
     boolean[][] hecke,
     float[] hasenXY,
@@ -10,6 +10,8 @@ public record Schnappschuss(
     float[] fuchsXY,
     boolean[] fuchsLauert,      // pro Fuchs: liegt er auf der Lauer?
     float[] bauXY,              // Fuchsbaue, gleiche Reihenfolge wie fuchsXY
-    int gefressen)
+    int gefressen,
+    boolean pausiert,           // Simulation angehalten?
+    int tempo)                  // Zeitraffer: 1, 2 oder 5
 {
 }

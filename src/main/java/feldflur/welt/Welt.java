@@ -27,8 +27,14 @@ public class Welt
     public static final int BUSCH_ABSTAND = 6;
 
     // ---------- Gras und Hunger ----------
-    /** So viel Gras wächst pro Tick in jeder Zelle nach (langsam -> Fraßspuren bleiben sichtbar). */
-    public static final float WACHSTUM = 0.0003f;
+    /**
+     * So viel Gras wächst pro Tick in jeder Zelle nach – je nach Jahreszeit.
+     * Im Frühling am meisten, im Winter fast nichts (Durchschnitt wie bisher ca. 0.0003).
+     */
+    public static final float WACHSTUM_FRUEHLING = 0.0006f;
+    public static final float WACHSTUM_SOMMER = 0.0004f;
+    public static final float WACHSTUM_HERBST = 0.0002f;
+    public static final float WACHSTUM_WINTER = 0.00003f;
     /** So viel Energie verliert ein Hase pro Tick. */
     public static final float HASE_HUNGER = 0.04f;
     /** So viel Gras frisst ein Hase pro Fress-Tick. */
@@ -413,7 +419,7 @@ public class Welt
         boolean imBusch = istHecke(t.x, t.y);
         float grasHier = imBusch ? 0f : vegetation[zelleX(t.x)][zelleY(t.y)];
 
-        return new Wahrnehmung(true, t.x, t.y, t.energie, imBusch, grasHier,
+        return new Wahrnehmung(true, t.x, t.y, t.energie, jahreszeit(), imBusch, grasHier,
             heckeX, heckeY, futterX, futterY,
             List.copyOf(gesehen), List.copyOf(buesche));
     }
@@ -451,10 +457,11 @@ public class Welt
     {
         tick++;
 
-        // 1. Umwelt aktualisieren: Gras wächst langsam nach
+        // 1. Umwelt aktualisieren: Gras wächst nach – wie stark, hängt von der Jahreszeit ab
+        float wachstum = wachstum();
         for (int sx = 0; sx < SPALTEN; sx++)
             for (int sy = 0; sy < ZEILEN; sy++)
-                vegetation[sx][sy] = Math.min(1f, vegetation[sx][sy] + WACHSTUM);
+                vegetation[sx][sy] = Math.min(1f, vegetation[sx][sy] + wachstum);
 
         // 3a. Tiere ein Stück Richtung Ziel bewegen
         List<Integer> angekommen = new ArrayList<>();
@@ -510,11 +517,38 @@ public class Welt
     }
 
     // ------------------------------------------------------------------
+    // Zeit
+    // ------------------------------------------------------------------
+
+    /** Aktuelle Jahreszeit (aus der Tick-Nummer berechnet). */
+    public Jahreszeit jahreszeit()
+    {
+        return Kalender.jahreszeit(tick);
+    }
+
+    /** Graswachstum pro Tick in der aktuellen Jahreszeit. */
+    private float wachstum()
+    {
+        return switch (jahreszeit())
+        {
+            case FRUEHLING -> WACHSTUM_FRUEHLING;
+            case SOMMER -> WACHSTUM_SOMMER;
+            case HERBST -> WACHSTUM_HERBST;
+            case WINTER -> WACHSTUM_WINTER;
+        };
+    }
+
+    // ------------------------------------------------------------------
     // Anzeige und Abfragen
     // ------------------------------------------------------------------
 
-    /** Erstellt eine Kopie des aktuellen Zustands für die Anzeige. */
-    public Schnappschuss schnappschuss()
+    /**
+     * Erstellt eine Kopie des aktuellen Zustands für die Anzeige.
+     *
+     * @param pausiert ob die Simulation gerade angehalten ist (weiß nur der UmweltAgent)
+     * @param tempo    Zeitraffer-Faktor (1, 2 oder 5 – weiß nur der UmweltAgent)
+     */
+    public Schnappschuss schnappschuss(boolean pausiert, int tempo)
     {
         float[][] veg = new float[SPALTEN][];
         boolean[][] hk = new boolean[SPALTEN][];
@@ -551,7 +585,7 @@ public class Welt
         return new Schnappschuss(tick, veg, hk,
             zuArray(hasen), zuBoolArray(versteckt),
             zuArray(fuechse), zuBoolArray(lauernd),
-            zuArray(baue), gefressen);
+            zuArray(baue), gefressen, pausiert, tempo);
     }
 
     private static float[] zuArray(List<Float> liste)

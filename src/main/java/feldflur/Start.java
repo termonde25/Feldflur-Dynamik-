@@ -8,6 +8,7 @@ import feldflur.agenten.HasenAgent;
 import feldflur.gui.FeldflurAnzeige;
 import feldflur.umwelt.SchnappschussKanal;
 import feldflur.umwelt.UmweltAgent;
+import jadex.core.IComponentHandle;
 import jadex.core.IComponentManager;
 
 public class Start
@@ -19,8 +20,10 @@ public class Start
     {
         SchnappschussKanal kanal = new SchnappschussKanal();
 
-        // Erst die Umwelt – und warten, bis sie wirklich läuft (.get())
-        IComponentManager.get().create(new UmweltAgent(kanal)).get();
+        // Erst die Umwelt – und warten, bis sie wirklich läuft (.get()).
+        // Das Handle brauchen wir, um ihr später Befehle zu schicken (Pause, Tempo).
+        UmweltAgent umwelt = new UmweltAgent(kanal);
+        IComponentHandle umweltHandle = IComponentManager.get().create(umwelt).get();
 
         for (int i = 0; i < START_HASEN; i++)
             IComponentManager.get().create(new HasenAgent());
@@ -32,7 +35,7 @@ public class Start
         config.setTitle("Feldflur-Dynamik");
         config.setWindowedMode(1000, 600 + FeldflurAnzeige.LEISTE_HOEHE);  // Feld + Statusleiste
         config.setForegroundFPS(60);
-        new Lwjgl3Application(new FeldflurAnzeige(kanal), config);
+        new Lwjgl3Application(new FeldflurAnzeige(kanal, umweltHandle, umwelt), config);
 
         System.exit(0); // Fenster zu -> alle Agenten beenden
     }

@@ -9,6 +9,7 @@ import jadex.core.annotation.NoCopy;
  * Enthält nur, was das Tier selbst sehen bzw. spüren kann.
  *
  * @param energie          eigene Energie (0..100)
+ * @param jahreszeit       aktuelle Jahreszeit (Tiere spüren, ob Frühling oder Winter ist)
  * @param grasHier         Gras in der eigenen Zelle (0..1, im Busch 0)
  * @param heckeX, heckeY   Mitte der nächsten Heckenzelle in Sichtweite (NaN = keine)
  * @param futterX, futterY beste Grasstelle in Sichtweite (NaN = keine) – nur für Hasen
@@ -20,6 +21,7 @@ public record Wahrnehmung(
     boolean lebendig,
     float x, float y,
     float energie,
+    Jahreszeit jahreszeit,
     boolean inHecke,
     float grasHier,
     float heckeX, float heckeY,
@@ -27,10 +29,10 @@ public record Wahrnehmung(
     List<Sichtung> sichtungen,
     List<Punkt> buesche)
 {
-    /** Wahrnehmung für ein Tier, das nicht mehr lebt. */
+    /** Wahrnehmung für ein Tier, das nicht mehr lebt (die Jahreszeit ist dann egal). */
     public static Wahrnehmung tot()
     {
-        return new Wahrnehmung(false, 0, 0, 0, false, 0,
+        return new Wahrnehmung(false, 0, 0, 0, Jahreszeit.FRUEHLING, false, 0,
             Float.NaN, Float.NaN, Float.NaN, Float.NaN, List.of(), List.of());
     }
 

@@ -2,44 +2,58 @@ package feldflur.gui;
 
 import com.badlogic.gdx.ApplicationAdapter;
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.HdpiUtils;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.utils.ScreenUtils;
 
 import feldflur.umwelt.SchnappschussKanal;
+import feldflur.umwelt.UmweltAgent;
+import feldflur.welt.Jahreszeit;
+import feldflur.welt.Kalender;
 import feldflur.welt.Schnappschuss;
 import feldflur.welt.Welt;
+import jadex.core.IComponentHandle;
 
 /**
  * libGDX-Fenster. Zeichnet nur den aktuellen Schnappschuss,
  * greift nie direkt auf Welt oder Agenten zu.
  *
  * Aufteilung des Fensters:
- *   oben  – das Feld (100 x 60 m)
- *   unten – schmale Statusleiste mit den Zahlen
+ *   oben  – das Feld (100 x 60 m), Grasfarbe je nach Jahreszeit
+ *   unten – schmale Statusleiste mit Datum, Zahlen und Tastenhilfe
+ *
+ * Tasten:
+ *   Leertaste – Pause an/aus
+ *   1 / 2 / 3 – Tempo x1 / x2 / x5
  */
 public class FeldflurAnzeige extends ApplicationAdapter
 {
     /** Höhe der Statusleiste in Pixeln (Start.java macht das Fenster entsprechend höher). */
     public static final int LEISTE_HOEHE = 30;
 
-    /** Dauer eines Ticks in Millisekunden (wie im UmweltAgent) – für die Zeitanzeige. */
-    private static final int TICK_MS = 50;
-
     private final SchnappschussKanal kanal;
+
+    /** Zum Steuern der Umwelt – Befehle laufen über das Handle in den Agenten-Thread. */
+    private final IComponentHandle umweltHandle;
+    private final UmweltAgent umwelt;
 
     private OrthographicCamera kamera;        // Feld: rechnet in Metern
     private OrthographicCamera leistenKamera; // Statusleiste: rechnet in Pixeln
     private ShapeRenderer stift;
     private SpriteBatch textStift;
     private BitmapFont schrift;
+    private final GlyphLayout textMass = new GlyphLayout();   // misst Textbreiten
 
-    public FeldflurAnzeige(SchnappschussKanal kanal)
+    public FeldflurAnzeige(SchnappschussKanal kanal, IComponentHandle umweltHandle, UmweltAgent umwelt)
     {
         this.kanal = kanal;
+        this.umweltHandle = umweltHandle;
+        this.umwelt = umwelt;
     }
 
     @Override
@@ -68,6 +82,8 @@ public class FeldflurAnzeige extends ApplicationAdapter
     @Override
     public void render()
     {
+        pruefeTasten();
+
         // Hintergrund = Farbe der Leiste (dunkles Olivgrün, passend zu den Hecken)
         ScreenUtils.clear(0.16f, 0.20f, 0.12f, 1);
 
@@ -84,30 +100,45 @@ public class FeldflurAnzeige extends ApplicationAdapter
 
         // Unterer Bereich: die Statusleiste
         HdpiUtils.glViewport(0, 0, breite, LEISTE_HOEHE);
-        zeichneLeiste(s);
+        zeichneLeiste(s, breite);
+    }
+
+    /**
+     * Tastatur abfragen und Befehle an die Umwelt schicken.
+     * WICHTIG: nicht umwelt.schaltePause() direkt aufrufen – das wäre ein
+     * zweiter Thread im Agenten. scheduleStep reiht den Befehl in den
+     * Agenten-Thread ein (genau wie im Designdokument geplant).
+     */
+    private void pruefeTasten()
+    {
+        if (Gdx.input.isKeyJustPressed(Input.Keys.SPACE))
+            umweltHandle.scheduleStep(() -> umwelt.schaltePause());
+        if (Gdx.input.isKeyJustPressed(Input.Keys.NUM_1))
+            umweltHandle.scheduleStep(() -> umwelt.setzeTempo(0));
+        if (Gdx.input.isKeyJustPressed(Input.Keys.NUM_2))
+            umweltHandle.scheduleStep(() -> umwelt.setzeTempo(1));
+        if (Gdx.input.isKeyJustPressed(Input.Keys.NUM_3))
+            umweltHandle.scheduleStep(() -> umwelt.setzeTempo(2));
     }
 
     /** Raster, Baue, Hasen und Füchse – in Metern. */
     private void zeichneFeld(Schnappschuss s)
     {
+        Jahreszeit jahreszeit = Kalender.jahreszeit(s.tick());
+
         kamera.update();
         stift.setProjectionMatrix(kamera.combined);
         stift.begin(ShapeRenderer.ShapeType.Filled);
 
-        // Raster: Hecke dunkelgrün, sonst Vegetation von braun (0) bis grün (1)
+        // Raster: Hecke dunkelgrün, sonst Gras (Menge + Jahreszeit bestimmen die Farbe)
         for (int sx = 0; sx < Welt.SPALTEN; sx++)
         {
             for (int sy = 0; sy < Welt.ZEILEN; sy++)
             {
                 if (s.hecke()[sx][sy])
-                {
                     stift.setColor(0.05f, 0.25f, 0.08f, 1);
-                }
                 else
-                {
-                    float v = s.vegetation()[sx][sy];
-                    stift.setColor(0.55f - 0.35f * v, 0.45f + 0.15f * v, 0.25f - 0.1f * v, 1);
-                }
+                    setzeGrasFarbe(s.vegetation()[sx][sy], jahreszeit);
                 stift.rect(sx * Welt.ZELLE, sy * Welt.ZELLE, Welt.ZELLE, Welt.ZELLE);
             }
         }
@@ -150,21 +181,59 @@ public class FeldflurAnzeige extends ApplicationAdapter
         stift.end();
     }
 
-    /** Schmale Statusleiste unter dem Feld – in Pixeln. */
-    private void zeichneLeiste(Schnappschuss s)
+    /**
+     * Grasfarbe: Grundfarbe von braun (wenig Gras) bis grün (viel Gras),
+     * dann je nach Jahreszeit leicht eingefärbt:
+     * Frühling frisch, Sommer etwas gelblicher, Herbst bräunlich, Winter fahl.
+     */
+    private void setzeGrasFarbe(float gras, Jahreszeit jahreszeit)
     {
-        long sekunden = s.tick() * TICK_MS / 1000;
-        String text = String.format("Hasen %d      Fuechse %d      Gefressen %d      Zeit %02d:%02d",
+        float r = 0.55f - 0.35f * gras;
+        float g = 0.45f + 0.15f * gras;
+        float b = 0.25f - 0.10f * gras;
+
+        // Farbton der Jahreszeit und wie stark er eingemischt wird
+        float tr, tg, tb, anteil;
+        switch (jahreszeit)
+        {
+            case SOMMER -> { tr = 0.55f; tg = 0.55f; tb = 0.20f; anteil = 0.15f; }
+            case HERBST -> { tr = 0.60f; tg = 0.45f; tb = 0.20f; anteil = 0.35f; }
+            case WINTER -> { tr = 0.62f; tg = 0.62f; tb = 0.56f; anteil = 0.45f; }
+            default     -> { tr = r;     tg = g;     tb = b;     anteil = 0f;    }   // Frühling
+        }
+
+        stift.setColor(
+            r + (tr - r) * anteil,
+            g + (tg - g) * anteil,
+            b + (tb - b) * anteil,
+            1);
+    }
+
+    /** Schmale Statusleiste unter dem Feld – in Pixeln. */
+    private void zeichneLeiste(Schnappschuss s, int breite)
+    {
+        // Links: Datum und Zahlen
+        String links = String.format("Jahr %d   %s (%s)      Hasen %d      Fuechse %d      Gefressen %d",
+            Kalender.jahr(s.tick()),
+            Kalender.monatsName(s.tick()),
+            Kalender.jahreszeit(s.tick()).anzeige,
             s.hasenXY().length / 2,
             s.fuchsXY().length / 2,
-            s.gefressen(),
-            sekunden / 60, sekunden % 60);
+            s.gefressen());
+
+        // Rechts: Zustand und Tastenhilfe
+        String zustand = s.pausiert() ? "PAUSE" : "Tempo x" + s.tempo();
+        String rechts = zustand + "      [Leertaste] Pause   [1/2/3] Tempo";
+
+        // y = Oberkante des Textes -> so wird er senkrecht mittig
+        float y = LEISTE_HOEHE / 2f + schrift.getCapHeight() / 2f;
+        textMass.setText(schrift, rechts);
 
         leistenKamera.update();
         textStift.setProjectionMatrix(leistenKamera.combined);
         textStift.begin();
-        // y = Oberkante des Textes -> so wird er senkrecht mittig
-        schrift.draw(textStift, text, 12, LEISTE_HOEHE / 2f + schrift.getCapHeight() / 2f);
+        schrift.draw(textStift, links, 12, y);
+        schrift.draw(textStift, rechts, breite - textMass.width - 12, y);
         textStift.end();
     }
 

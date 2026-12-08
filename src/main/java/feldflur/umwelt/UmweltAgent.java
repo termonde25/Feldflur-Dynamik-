@@ -14,16 +14,27 @@ import jadex.future.IFuture;
 import jadex.injection.annotation.OnStart;
 
 /**
- * Die Umwelt als eigener Agent: besitzt die Welt, tickt alle 50 ms
+ * Die Umwelt als eigener Agent: besitzt die Welt, tickt regelmäßig
  * und bietet den Tieren den Dienst IUmweltDienst an.
+ *
+ * Steuerung von außen (Pause, Zeitraffer) kommt von der Grafik –
+ * aber nie direkt, sondern über IComponentHandle.scheduleStep(...).
+ * Dadurch laufen auch diese Befehle im Thread des Agenten.
  */
 public class UmweltAgent implements IUmweltDienst
 {
+    /** Wartezeit zwischen zwei Ticks in ms für die Tempostufen x1, x2, x5. */
+    private static final int[] TEMPO_MS = { 50, 25, 10 };
+
     private final Welt welt = new Welt();
     private final SchnappschussKanal kanal;
 
     /** Tiere mit laufendem Auftrag: ID -> Future, das bei Erledigung/Abbruch erfüllt wird */
     private final Map<Integer, Future<Boolean>> unterwegs = new HashMap<>();
+
+    // ---------- Steuerung (nur im Agenten-Thread ändern!) ----------
+    private boolean pausiert = false;
+    private int tempoStufe = 0;
 
     public UmweltAgent(SchnappschussKanal kanal)
     {
@@ -41,22 +52,52 @@ public class UmweltAgent implements IUmweltDienst
         {
             public void run()
             {
-                TickErgebnis ergebnis = welt.tick();
+                if (!pausiert)
+                {
+                    TickErgebnis ergebnis = welt.tick();
 
-                // Angekommen -> true, unterwegs unterbrochen -> false
-                for (int id : ergebnis.angekommen())
-                    melde(id, true);
-                for (int id : ergebnis.unterbrochen())
-                    melde(id, false);
+                    // Angekommen -> true, unterwegs unterbrochen -> false
+                    for (int id : ergebnis.angekommen())
+                        melde(id, true);
+                    for (int id : ergebnis.unterbrochen())
+                        melde(id, false);
+                }
+                // Bei Pause passiert in der Welt nichts: Alle Tiere warten auf ihre
+                // Futures und stehen deshalb still. Die Anzeige läuft aber weiter.
 
-                // Kopie für die Grafik ablegen
-                kanal.setze(welt.schnappschuss());
+                // Kopie für die Grafik ablegen (auch in der Pause, damit "PAUSE" erscheint)
+                kanal.setze(welt.schnappschuss(pausiert, tempoFaktor()));
 
-                exe.waitForDelay(50).get();  // 50 ms warten
-                exe.scheduleStep(this);      // nächsten Tick einplanen
+                exe.waitForDelay(TEMPO_MS[tempoStufe]).get();  // je nach Tempo warten
+                exe.scheduleStep(this);                         // nächsten Tick einplanen
             }
         });
     }
+
+    // ---------- Steuerung durch die Grafik ----------
+    // Diese Methoden NICHT direkt aus dem Grafik-Thread aufrufen, sondern über
+    // umweltHandle.scheduleStep(() -> umwelt.schaltePause());
+
+    /** Pause an/aus. */
+    public void schaltePause()
+    {
+        pausiert = !pausiert;
+        System.out.println(pausiert ? "Simulation angehalten" : "Simulation läuft weiter");
+    }
+
+    /** Zeitraffer: 0 = normal (x1), 1 = doppelt (x2), 2 = fünffach (x5). */
+    public void setzeTempo(int stufe)
+    {
+        tempoStufe = Math.max(0, Math.min(TEMPO_MS.length - 1, stufe));
+        System.out.println("Tempo x" + tempoFaktor());
+    }
+
+    private int tempoFaktor()
+    {
+        return TEMPO_MS[0] / TEMPO_MS[tempoStufe];
+    }
+
+    // ---------- Futures ----------
 
     /** Das wartende Future eines Tieres erfüllen -> dessen .get() kehrt zurück. */
     private void melde(int id, boolean erfolg)
