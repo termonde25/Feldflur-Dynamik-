@@ -26,6 +26,11 @@ public class Welt
     public static final int ANZAHL_KLEIN = 4;
     /** Mindestabstand zwischen zwei Büschen (in Zellen, 6 Zellen = 12 m). */
     public static final int BUSCH_ABSTAND = 6;
+    /**
+     * So viele Hasen passen in eine Buschzelle (2 x 2 m). Ein kleiner Busch (2 x 2 Zellen)
+     * bietet also 4 Plätze, der große (4 x 3) 12. Liegende Junghasen zählen nicht mit.
+     */
+    public static final int HASEN_PRO_BUSCHZELLE = 1;
 
     // ---------- Gras und Hunger ----------
     /**
@@ -56,7 +61,7 @@ public class Welt
     public static final float HASE_LEBENSDAUER_JAHRE = 4f;
     public static final float FUCHS_LEBENSDAUER_JAHRE = 5f;
     /** Ab diesem Alter (in Jahren) ist ein Tier erwachsen. */
-    public static final float HASE_ERWACHSEN_JAHRE = 0.4f;    // ca. 5 Monate
+    public static final float HASE_ERWACHSEN_JAHRE = 0.5f;    // ca. 6 Monate -> Frühjahrsjunge werfen erst im nächsten Jahr
     public static final float FUCHS_ERWACHSEN_JAHRE = 0.75f;  // ca. 9 Monate
 
     // ---------- Nachwuchs ----------
@@ -71,10 +76,10 @@ public class Welt
 
     // PLATZHALTER bis Stufe 4: Jeder erwachsene, satte Hase kann im Frühling/Sommer
     // Junge bekommen – noch ohne Geschlechter, Partner und Trächtigkeit.
-    /** Chance pro Tick, Junge zu bekommen (im Schnitt ca. alle 500 Ticks = 25 s). */
-    public static final float WURF_WAHRSCHEINLICHKEIT = 0.002f;
-    /** Mindestabstand zwischen zwei Würfen (400 Ticks = 2 Monate). */
-    public static final int WURF_ABSTAND = 400;
+    /** Chance pro Tick, Junge zu bekommen (im Schnitt ca. alle 1700 Ticks = 85 s). */
+    public static final float WURF_WAHRSCHEINLICHKEIT = 0.0006f;
+    /** Mindestabstand zwischen zwei Würfen (600 Ticks = 3 Monate). */
+    public static final int WURF_ABSTAND = 600;
     /** Nur wer mindestens so viel Energie hat, bekommt Junge. */
     public static final float WURF_MIN_ENERGIE = 60f;
     /** So viel Energie kostet die Mutter jedes Junge. */
@@ -205,6 +210,31 @@ public class Welt
     public void maeheHecke(int sx, int sy)
     {
         hecke[sx][sy] = false;
+    }
+
+    /**
+     * Wie viele Hasen sitzen gerade in jeder Heckenzelle?
+     * Liegende Junghasen zählen nicht (sie brauchen kaum Platz und bewegen sich nicht).
+     */
+    private int[][] belegung()
+    {
+        int[][] belegt = new int[SPALTEN][ZEILEN];
+        for (Tier t : tiere.values())
+            if (t.art == Art.HASE && !liegt(t) && istHecke(t.x, t.y))
+                belegt[zelleX(t.x)][zelleY(t.y)]++;
+        return belegt;
+    }
+
+    /**
+     * Ist in dieser Heckenzelle noch Platz für diesen Hasen?
+     * Sitzt er selbst schon drin, zählt er nicht gegen sich selbst.
+     */
+    private boolean hatPlatz(int[][] belegt, int sx, int sy, Tier hase)
+    {
+        int andere = belegt[sx][sy];
+        if (istHecke(hase.x, hase.y) && !liegt(hase) && zelleX(hase.x) == sx && zelleY(hase.y) == sy)
+            andere--;
+        return andere < HASEN_PRO_BUSCHZELLE;
     }
 
     // ------------------------------------------------------------------
@@ -467,7 +497,8 @@ public class Welt
 
     /**
      * Was kann dieses Tier gerade sehen bzw. spüren?
-     * Andere Tiere, Büsche in Sichtweite, der nächste Busch,
+     * Andere Tiere, Büsche in Sichtweite, der nächste Busch (für Hasen:
+     * der nächste Busch, in dem noch Platz ist),
      * dazu die eigene Energie und (für Hasen) die beste Grasstelle.
      */
     public Wahrnehmung wahrnehmung(int id)
@@ -488,6 +519,7 @@ public class Welt
         // Alle Zellen in Sichtweite durchgehen: Büsche sammeln, nächsten Busch
         // und (für Hasen) die beste Grasstelle finden
         List<Punkt> buesche = new ArrayList<>();
+        int[][] belegt = t.art == Art.HASE ? belegung() : null;   // nur Hasen brauchen Platz
         float heckeX = Float.NaN, heckeY = Float.NaN;
         float futterX = Float.NaN, futterY = Float.NaN;
         float naechsterBusch = Float.MAX_VALUE;
@@ -506,7 +538,9 @@ public class Welt
                 if (hecke[sx][sy])
                 {
                     buesche.add(new Punkt(mx, my));
-                    if (d < naechsterBusch)
+                    // Als Versteck taugt für einen Hasen nur eine Zelle mit freiem Platz
+                    boolean frei = belegt == null || hatPlatz(belegt, sx, sy, t);
+                    if (frei && d < naechsterBusch)
                     {
                         naechsterBusch = d;
                         heckeX = mx;
@@ -576,8 +610,12 @@ public class Welt
             for (int sy = 0; sy < ZEILEN; sy++)
                 vegetation[sx][sy] = Math.min(1f, vegetation[sx][sy] + wachstum);
 
-        // 3a. Tiere ein Stück Richtung Ziel bewegen
+        // 3a. Tiere ein Stück Richtung Ziel bewegen.
+        //     Ein Hase kommt nicht in eine Buschzelle, die schon voll ist:
+        //     Er bleibt davor stehen und muss neu entscheiden.
         List<Integer> angekommen = new ArrayList<>();
+        List<Integer> blockiert = new ArrayList<>();
+        int[][] belegt = belegung();
         for (Tier t : tiere.values())
         {
             // Sprint läuft mit der Zeit ab – egal, ob das Tier gerade läuft
@@ -593,25 +631,49 @@ public class Welt
             float dy = t.zielY - t.y;
             float abstand = (float) Math.sqrt(dx * dx + dy * dy);
 
-            if (abstand <= tempo)
+            // Wohin käme das Tier in diesem Tick?
+            boolean letzterSchritt = abstand <= tempo;
+            float neuX = letzterSchritt ? t.zielX : t.x + dx / abstand * tempo;
+            float neuY = letzterSchritt ? t.zielY : t.y + dy / abstand * tempo;
+
+            if (t.art == Art.HASE && !liegt(t))
             {
-                // letzter Schritt: genau aufs Ziel
-                t.x = t.zielX;
-                t.y = t.zielY;
+                int alteZelleX = zelleX(t.x), alteZelleY = zelleY(t.y);
+                int neueZelleX = zelleX(neuX), neueZelleY = zelleY(neuY);
+                boolean zellwechsel = alteZelleX != neueZelleX || alteZelleY != neueZelleY;
+
+                if (zellwechsel && hecke[neueZelleX][neueZelleY]
+                    && belegt[neueZelleX][neueZelleY] >= HASEN_PRO_BUSCHZELLE)
+                {
+                    // Busch ist voll -> stehen bleiben (bleibt sichtbar für den Fuchs!)
+                    t.unterwegs = false;
+                    blockiert.add(t.id);
+                    continue;
+                }
+
+                // Belegung sofort nachführen, damit nicht zwei Hasen im selben
+                // Tick den letzten freien Platz bekommen
+                if (zellwechsel)
+                {
+                    if (hecke[alteZelleX][alteZelleY])
+                        belegt[alteZelleX][alteZelleY]--;
+                    if (hecke[neueZelleX][neueZelleY])
+                        belegt[neueZelleX][neueZelleY]++;
+                }
+            }
+
+            t.x = neuX;
+            t.y = neuY;
+            if (letzterSchritt)
+            {
                 t.unterwegs = false;
                 angekommen.add(t.id);
-            }
-            else
-            {
-                // ein Schritt der Länge "tempo" in Zielrichtung
-                t.x += dx / abstand * tempo;
-                t.y += dy / abstand * tempo;
             }
         }
 
         // 3b. Unterbrechen: Wer beim Loslaufen nichts Wichtiges sah,
         //     es jetzt aber sieht, bleibt stehen und soll neu entscheiden.
-        List<Integer> unterbrochen = new ArrayList<>();
+        List<Integer> unterbrochen = new ArrayList<>(blockiert);   // vor dem vollen Busch gestoppt
         for (Tier t : tiere.values())
         {
             if (t.unterwegs && !t.sahWichtigesBeimStart && siehtWichtiges(t))
