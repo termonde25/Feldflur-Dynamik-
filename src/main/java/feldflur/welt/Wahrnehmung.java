@@ -37,13 +37,18 @@ public record Wahrnehmung(
     float heckeX, float heckeY,
     float futterX, float futterY,
     List<Sichtung> sichtungen,
-    List<Punkt> buesche)
+    List<Punkt> buesche,
+    float bauX, float bauY,     // Fuchs: wo sein Bau ist (Hase: NaN)
+    boolean welpe,              // Fuchs: noch Welpe am Bau der Mutter?
+    boolean abwandern,          // Fuchs: kein Bauplatz frei -> zum Rand (bauX/bauY) und weg
+    boolean buschGesperrt)      // Hase: zu lange im Busch gesessen -> muss raus / darf kurz nicht hinein
 {
     /** Wahrnehmung für ein Tier, das nicht mehr lebt (die Jahreszeit ist dann egal). */
     public static Wahrnehmung tot()
     {
         return new Wahrnehmung(false, 0, 0, 0, Jahreszeit.FRUEHLING, false, false, false, false, false, false, 0,
-            Float.NaN, Float.NaN, Float.NaN, Float.NaN, List.of(), List.of());
+            Float.NaN, Float.NaN, Float.NaN, Float.NaN, List.of(), List.of(),
+            Float.NaN, Float.NaN, false, false, false);
     }
 
     /** Ist ein Busch in Sicht? */

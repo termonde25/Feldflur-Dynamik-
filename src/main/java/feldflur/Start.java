@@ -13,8 +13,9 @@ import jadex.core.IComponentManager;
 
 public class Start
 {
-    public static final int START_HASEN = 20;
-    public static final int START_FUECHSE = 3;
+    /** Startbestand. Getestet (Stufe 5): mit 40 Hasen und 2 Füchsen überleben meist beide Arten. */
+    public static final int START_HASEN = 40;
+    public static final int START_FUECHSE = 2;
 
     public static void main(String[] args)
     {

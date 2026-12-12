@@ -29,6 +29,9 @@ class Tier
     /** Wie viele Ticks der Sprint noch anhält (0 = normales Tempo). */
     int sprintTicks = 0;
 
+    /** So viele Ticks steht der Fuchs nach einem Fehlgriff noch still (muss sich fangen). */
+    int pauseTicks = 0;
+
     /** Energie 0..100. Bei 0 verhungert das Tier. */
     float energie = 100f;
 
@@ -58,6 +61,21 @@ class Tier
 
     /** Wann sich das Tier zuletzt gepaart hat (Männchen brauchen danach eine Pause). */
     long letztePaarungTick = Long.MIN_VALUE / 2;
+
+    /** Hase: wie viele Ticks er schon am Stück im Busch sitzt. */
+    int buschTicks = 0;
+
+    /** Hase: war zu lange im Busch und muss jetzt raus (darf keinen Busch betreten). */
+    boolean mussRaus = false;
+
+    /** Hase: bis zu diesem Tick darf er nach dem Rausmüssen keinen Busch betreten. */
+    long buschSperreBis = 0;
+
+    /** Fuchswelpe: bleibt am Bau, jagt nicht, verbraucht keine Energie (die Mutter füttert). */
+    boolean welpe = false;
+
+    /** Jungfuchs ohne freien Bauplatz: läuft zum Kartenrand (bauX/bauY) und verlässt die Karte. */
+    boolean abwandern = false;
 
     Tier(int id, Art art, float x, float y)
     {

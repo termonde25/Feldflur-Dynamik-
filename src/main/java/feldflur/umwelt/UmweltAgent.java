@@ -213,6 +213,7 @@ public class UmweltAgent implements IUmweltDienst
 
     public IFuture<Boolean> fangen(int fuchsId, int haseId)
     {
+        int fehlgriffeVorher = welt.getFehlgriffe();
         boolean erfolg = welt.fangen(fuchsId, haseId);
         if (erfolg)
         {
@@ -220,6 +221,8 @@ public class UmweltAgent implements IUmweltDienst
             melde(haseId, false);
             System.out.println("Fuchs " + fuchsId + " hat Hase " + haseId + " gefangen.");
         }
+        else if (welt.getFehlgriffe() > fehlgriffeVorher)
+            System.out.println("Fuchs " + fuchsId + " greift daneben – Hase " + haseId + " schlägt einen Haken!");
         return new Future<>(erfolg);
     }
 }

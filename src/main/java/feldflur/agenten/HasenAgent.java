@@ -4,6 +4,7 @@ import java.util.Random;
 
 import feldflur.umwelt.IUmweltDienst;
 import feldflur.welt.Art;
+import feldflur.welt.Punkt;
 import feldflur.welt.Sichtung;
 import feldflur.welt.Wahrnehmung;
 import feldflur.welt.Welt;
@@ -28,6 +29,9 @@ import jadex.requiredservice.IRequiredServiceFeature;
  * dann Nachwuchs. Ein Männchen auf Brautschau lässt also sofort alles
  * stehen, wenn ein Fuchs auftaucht.
  *
+ * Ganz oben steht ein Zwang: Wer zu lange im Busch saß (die Welt zählt mit),
+ * muss raus – der Hase sucht sich nur aus, auf welcher Seite.
+ *
  * Davor steht noch ein Instinkt für Junghasen in der Liegephase:
  * still liegen und sich auf die Tarnung verlassen – auch wenn ein Fuchs
  * kommt (Wegrennen könnten sie noch gar nicht). Das unterdrückt alle Schichten.
@@ -39,6 +43,8 @@ public class HasenAgent
 {
     private static final float STREIF_SCHRITT = 3f;  // kurz, damit er oft neu hinschaut
     private static final float FLUCHT_SCHRITT = 4f;
+    /** So weit läuft ein Hase, der den Busch verlassen muss, aus ihm heraus (Meter). */
+    private static final float BUSCH_AUSGANG = 3f;
 
     /** Unter dieser Energie fängt er an zu fressen ... */
     private static final float HUNGRIG = 60f;
@@ -93,6 +99,8 @@ public class HasenAgent
                 // 2.+3. Schichten von oben nach unten: die erste zuständige handelt
                 if (w.liegt())
                     stillLiegen(w);   // Junghase: unterdrückt alle Schichten
+                else if (w.inHecke() && w.buschGesperrt())
+                    buschVerlassen(w);   // zu lange im Busch: muss raus, unterdrückt alles
                 else if (!schichtFliehen(w))
                     if (!schichtFressen(w))
                         if (!schichtPartnerSuchen(w))
@@ -111,6 +119,48 @@ public class HasenAgent
     private void stillLiegen(Wahrnehmung w)
     {
         umwelt.bewegeZu(id, w.x(), w.y()).get();
+    }
+
+    /**
+     * Zwang: Der Hase saß zu lange im Busch und muss raus (die Welt erzwingt das).
+     * Er entscheidet nur, WOHIN: auf der dem Fuchs abgewandten Seite hinaus,
+     * zu einem Punkt, der nicht mehr im Busch liegt.
+     */
+    private void buschVerlassen(Wahrnehmung w)
+    {
+        Sichtung fuchs = w.naechstes(Art.FUCHS);
+        double basis = fuchs != null
+            ? Math.atan2(w.y() - fuchs.y(), w.x() - fuchs.x())   // weg vom Fuchs
+            : zufall.nextDouble() * 2 * Math.PI;
+        float breite = Welt.SPALTEN * Welt.ZELLE, hoehe = Welt.ZEILEN * Welt.ZELLE;
+
+        // Richtungen abwechselnd links/rechts von der Wunschrichtung durchprobieren
+        for (int i = 0; i < 16; i++)
+        {
+            double winkel = basis + (i % 2 == 0 ? 1 : -1) * ((i + 1) / 2) * Math.PI / 8;
+            float x = w.x() + (float) Math.cos(winkel) * BUSCH_AUSGANG;
+            float y = w.y() + (float) Math.sin(winkel) * BUSCH_AUSGANG;
+            if (x < 0 || y < 0 || x > breite || y > hoehe)
+                continue;
+            if (!imBusch(w, x, y))
+            {
+                umwelt.bewegeZu(id, x, y).get();
+                return;
+            }
+        }
+        // Nichts gefunden (sehr großer Busch): einfach ein Stück weiter in Wunschrichtung
+        umwelt.bewegeZu(id, w.x() + (float) Math.cos(basis) * 2 * BUSCH_AUSGANG,
+                            w.y() + (float) Math.sin(basis) * 2 * BUSCH_AUSGANG).get();
+    }
+
+    /** Liegt der Punkt in einer der Buschzellen, die der Hase sieht? */
+    private static boolean imBusch(Wahrnehmung w, float x, float y)
+    {
+        float halb = Welt.ZELLE / 2;
+        for (Punkt b : w.buesche())
+            if (Math.abs(x - b.x()) < halb && Math.abs(y - b.y()) < halb)
+                return true;
+        return false;
     }
 
     /** L0: Überleben geht vor. @return true, wenn diese Schicht gehandelt hat */

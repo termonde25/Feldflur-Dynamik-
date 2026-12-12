@@ -1,6 +1,7 @@
 package feldflur.welt;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +32,10 @@ public class Welt
      * bietet also 4 Plätze, der große (4 x 3) 12. Liegende Junghasen zählen nicht mit.
      */
     public static final int HASEN_PRO_BUSCHZELLE = 1;
+    /** So lange darf ein Hase am Stück im Busch sitzen (100 Ticks = 5 s), dann muss er raus. */
+    public static final int MAX_IM_BUSCH_TICKS = 100;
+    /** Danach darf er so lange keinen Busch betreten (60 Ticks = 3 s). */
+    public static final int BUSCH_SPERRE_TICKS = 60;
 
     // ---------- Gras und Hunger ----------
     /**
@@ -101,13 +106,50 @@ public class Welt
     /** Nach einer Paarung ist ein Männchen so lange nicht paarungsbereit (5 s). */
     public static final int MAENNCHEN_PAUSE = 100;
     /**
-     * Höchstens so viele Junge pro Wurf. Echte Häsinnen bekommen 1–4, aber bei uns
-     * fehlen noch Wetter, Krankheiten und Mahd, die viele Junghasen töten –
-     * kleinere Würfe gleichen das vorerst aus.
+     * Höchstens so viele Junge pro Wurf (echte Häsinnen: 1–4).
+     * War 2; seit der Fuchs immer jagt (Stufe 5), braucht es 3, sonst
+     * fressen die Füchse die Hasen leer und verhungern danach selbst.
      */
-    public static final int MAX_WURF = 2;
+    public static final int MAX_WURF = 3;
     /** So viel Energie kostet die Mutter jedes Junge. */
     public static final float WURF_KOSTEN_PRO_JUNGEM = 6f;
+
+    // ---------- Fuchs-Fortpflanzung (Stufe 5) ----------
+    /** Wurfzeit der Füchse: April und Mai (Monat 3.0 bis 5.0, siehe Kalender.monat). */
+    public static final float FUCHS_WURF_VON = 3f, FUCHS_WURF_BIS = 5f;
+    /** Nur ein Fuchs mit mindestens so viel Energie bekommt Welpen. */
+    public static final float FUCHS_WURF_MIN_ENERGIE = 70f;
+    /** Ab so viel Energie werden es 2 Welpen statt 1 (gut genährt = größerer Wurf). */
+    public static final float FUCHS_WURF_GROSS_ENERGIE = 85f;
+    /** Füttern: Pro Welpe verliert die Mutter so viel Energie pro Tick zusätzlich. */
+    public static final float FUCHS_WELPEN_KOSTEN = 0.02f;
+    /** Ab September (Monat 8.0) wandern die Welpen ab. */
+    public static final float FUCHS_ABWANDERN_AB = 8f;
+    /**
+     * Ein neuer Bau braucht so viel Abstand zu allen anderen Bauen (Meter), sonst: abwandern.
+     * 25 m -> auf 100 x 60 m passen bis zu ca. 6 Baue (gewünscht: mehr Füchse auf der Karte).
+     * Achtung: Bei 40 m überlebten beide Arten öfter (nur 2-3 Baue); bei 25 m fressen die
+     * Füchse die Hasen oft leer. Auf einem größeren Feld wieder hochsetzen.
+     */
+    public static final float BAU_MIN_ABSTAND = 25f;
+    /**
+     * So viele erwachsene Füchse dürfen sich einen Bau teilen (Familie): Findet ein
+     * Jungfuchs keinen neuen Platz, bleibt er bei der Mutter, solange hier Platz ist.
+     * Getestet: 2 (oder Bauabstand 30 m) -> zu viele Füchse, alle Füchse sterben bis
+     * Jahr 3-4 aus. Erst auf einem größeren Feld sinnvoll.
+     */
+    public static final int FUECHSE_PRO_BAU = 1;
+
+    /**
+     * So viele Angriffe gelingen (0..1). Echte Füchse haben etwa bei jedem 3.-5. Versuch Erfolg.
+     * Bei einem Fehlgriff schlägt der Hase einen Haken und spurtet davon.
+     */
+    public static final float FANG_QUOTE = 0.4f;
+    /**
+     * Nach einem Fehlgriff: Der Hase spurtet so viele Ticks (mit SPRINT_FAKTOR), der Fuchs
+     * steht so lange still (20 Ticks = 1 s). Danach ist der Hase ca. 14 m weg – außer Sicht.
+     */
+    public static final int HAKEN_TICKS = 20;
 
     /** So nah muss ein Fuchs an einem Hasen sein, um ihn zu fangen (Meter). */
     public static final float FANG_RADIUS = 1.0f;
@@ -137,6 +179,8 @@ public class Welt
     private int verhungert = 0;
     private int altersschwach = 0;
     private int verwaist = 0;
+    private int abgewandert = 0;
+    private int fehlgriffe = 0;
     private int geboren = 0;
     private int startHasen = 0;   // zum abwechselnden Verteilen der Geschlechter
 
@@ -256,6 +300,8 @@ public class Welt
      */
     private boolean hatPlatz(int[][] belegt, int sx, int sy, Tier hase)
     {
+        if (buschGesperrt(hase))
+            return false;   // muss gerade draußen bleiben
         int andere = belegt[sx][sy];
         if (istHecke(hase.x, hase.y) && !liegt(hase) && zelleX(hase.x) == sx && zelleY(hase.y) == sy)
             andere--;
@@ -367,6 +413,12 @@ public class Welt
         return tick < t.liegtBisTick;
     }
 
+    /** Darf dieser Hase gerade keinen Busch betreten (muss raus oder Sperre läuft)? */
+    private boolean buschGesperrt(Tier t)
+    {
+        return t.mussRaus || tick < t.buschSperreBis;
+    }
+
     /** Ist das Tier schon erwachsen? */
     private boolean erwachsen(Tier t)
     {
@@ -435,7 +487,7 @@ public class Welt
      */
     private float[] waehleBauPlatz()
     {
-        float[] bester = { breite() / 2, hoehe() / 2 };   // Notlösung: Kartenmitte
+        float[] bester = { breite() / 2, hoehe() / 2, 0 };   // Notlösung: Kartenmitte
         float besterAbstand = -1;
 
         for (int i = 0; i < 30; i++)
@@ -448,13 +500,13 @@ public class Welt
             // Abstand zum nächsten schon vorhandenen Bau
             float naechsterBau = Float.MAX_VALUE;
             for (Tier t : tiere.values())
-                if (t.art == Art.FUCHS)
+                if (t.art == Art.FUCHS && !t.abwandern)
                     naechsterBau = Math.min(naechsterBau, abstand(x, y, t.bauX, t.bauY));
 
             if (naechsterBau > besterAbstand)
             {
                 besterAbstand = naechsterBau;
-                bester = new float[] { x, y };
+                bester = new float[] { x, y, naechsterBau };
             }
         }
         return bester;
@@ -658,7 +710,9 @@ public class Welt
             t.weiblich, traechtig(t), paarungsbereit(t),
             imBusch, grasHier,
             heckeX, heckeY, futterX, futterY,
-            List.copyOf(gesehen), List.copyOf(buesche));
+            List.copyOf(gesehen), List.copyOf(buesche),
+            t.bauX, t.bauY, t.welpe, t.abwandern,
+            t.art == Art.HASE && buschGesperrt(t));
     }
 
     // ------------------------------------------------------------------
@@ -675,10 +729,21 @@ public class Welt
         Tier hase = tiere.get(haseId);
         if (fuchs == null || hase == null || fuchs.art != Art.FUCHS || hase.art != Art.HASE)
             return false;
+        if (fuchs.welpe)
+            return false; // Welpen jagen noch nicht
         if (abstand(fuchs.x, fuchs.y, hase.x, hase.y) > FANG_RADIUS)
             return false;
         if (istHecke(hase.x, hase.y))
             return false; // im Busch sicher
+        if (zufall.nextFloat() >= FANG_QUOTE)
+        {
+            // Fehlgriff: Der Hase schlägt einen Haken und spurtet kurz davon
+            hase.sprintTicks = HAKEN_TICKS;
+            fuchs.pauseTicks = HAKEN_TICKS;
+            fuchs.sprintTicks = 0;
+            fehlgriffe++;
+            return false;
+        }
 
         tiere.remove(haseId);
         gefressen++;
@@ -716,6 +781,11 @@ public class Welt
 
             if (!t.unterwegs)
                 continue;
+            if (t.pauseTicks > 0)
+            {
+                t.pauseTicks--;   // nach einem Fehlgriff: still stehen
+                continue;
+            }
 
             float tempo = t.art.tempo * (sprintet ? SPRINT_FAKTOR : 1f);
             float dx = t.zielX - t.x;
@@ -733,10 +803,13 @@ public class Welt
                 int neueZelleX = zelleX(neuX), neueZelleY = zelleY(neuY);
                 boolean zellwechsel = alteZelleX != neueZelleX || alteZelleY != neueZelleY;
 
+                // Busch voll, oder der Hase darf gerade nicht hinein (Sperre nach zu langem
+                // Sitzen; von Buschzelle zu Buschzelle darf er weiter, sonst käme er nie raus)
+                boolean gesperrt = buschGesperrt(t) && !hecke[alteZelleX][alteZelleY];
                 if (zellwechsel && hecke[neueZelleX][neueZelleY]
-                    && belegt[neueZelleX][neueZelleY] >= HASEN_PRO_BUSCHZELLE)
+                    && (gesperrt || belegt[neueZelleX][neueZelleY] >= HASEN_PRO_BUSCHZELLE))
                 {
-                    // Busch ist voll -> stehen bleiben (bleibt sichtbar für den Fuchs!)
+                    // Busch ist voll/gesperrt -> stehen bleiben (bleibt sichtbar für den Fuchs!)
                     t.unterwegs = false;
                     blockiert.add(t.id);
                     continue;
@@ -774,16 +847,45 @@ public class Welt
             }
         }
 
-        // 3c. Stoffwechsel: alle Tiere werden hungrig
-        //     (außer liegende Junghasen – die werden von der Mutter gesäugt)
-        boolean winter = jahreszeit() == Jahreszeit.WINTER;
+        // 3b'. Busch-Uhr der Hasen: Wer zu lange im Busch sitzt, muss raus;
+        //      sobald er draußen ist, läuft die Sperre (eine Weile kein Busch).
         for (Tier t : tiere.values())
         {
-            if (liegt(t))
+            if (t.art != Art.HASE || liegt(t))
+                continue;
+            if (istHecke(t.x, t.y))
+            {
+                t.buschTicks++;
+                if (t.buschTicks >= MAX_IM_BUSCH_TICKS)
+                    t.mussRaus = true;
+            }
+            else
+            {
+                t.buschTicks = 0;
+                if (t.mussRaus)
+                {
+                    t.mussRaus = false;
+                    t.buschSperreBis = tick + BUSCH_SPERRE_TICKS;
+                }
+            }
+        }
+
+        // 3c. Stoffwechsel: alle Tiere werden hungrig
+        //     (außer liegende Junghasen – die werden von der Mutter gesäugt)
+        //     Fuchswelpen hungern auch nicht – dafür zahlt die Mutter pro Welpe drauf.
+        boolean winter = jahreszeit() == Jahreszeit.WINTER;
+        Map<Integer, Integer> welpenProMutter = new HashMap<>();
+        for (Tier t : tiere.values())
+            if (t.welpe)
+                welpenProMutter.merge(t.mutterId, 1, Integer::sum);
+        for (Tier t : tiere.values())
+        {
+            if (liegt(t) || t.welpe)
                 continue;
             float hunger = t.art == Art.HASE ? HASE_HUNGER : FUCHS_HUNGER;
             if (t.art == Art.HASE && winter)
                 hunger *= WINTER_KAELTE;   // Kälte: mehr Energie für Körperwärme
+            hunger += welpenProMutter.getOrDefault(t.id, 0) * FUCHS_WELPEN_KOSTEN;   // Welpen füttern
             t.energie = Math.max(0f, t.energie - hunger);
         }
 
@@ -795,7 +897,12 @@ public class Welt
             Tier t = it.next();
             String ursache = null;
 
-            if (t.energie <= 0f)
+            if (t.abwandern && abstand(t.x, t.y, t.bauX, t.bauY) < 0.5f)
+            {
+                ursache = "abgewandert";   // hat den Kartenrand erreicht
+                abgewandert++;
+            }
+            else if (t.energie <= 0f)
             {
                 ursache = "verhungert";
                 verhungert++;
@@ -815,12 +922,13 @@ public class Welt
 
         // 4b. Verwaist: Ist die Mutter tot (gefressen, verhungert, alt), sterben ihre
         //     Junghasen, solange sie noch in der Liegephase sind – niemand säugt sie mehr.
+        //     Genauso Fuchswelpen: Ohne Mutter füttert sie niemand.
         //     (Extra Durchlauf, damit die Mutter sicher schon entfernt ist.)
         it = tiere.values().iterator();
         while (it.hasNext())
         {
             Tier t = it.next();
-            if (liegt(t) && !tiere.containsKey(t.mutterId))
+            if ((liegt(t) || t.welpe) && !tiere.containsKey(t.mutterId))
             {
                 it.remove();
                 verwaist++;
@@ -851,11 +959,88 @@ public class Welt
             hasen += wurf;
             t.energie = Math.max(1f, t.energie - wurf * WURF_KOSTEN_PRO_JUNGEM);
         }
+        // Füchse: einmal im Jahr, im April/Mai, sobald die Mutter gut genährt ist
+        float monat = Kalender.monat(tick);
+        boolean fuchsWurfzeit = monat >= FUCHS_WURF_VON && monat < FUCHS_WURF_BIS;
+        for (Tier t : tiere.values())
+        {
+            if (!fuchsWurfzeit || t.art != Art.FUCHS || t.welpe || t.abwandern || !erwachsen(t))
+                continue;
+            if (tick - t.letzterWurfTick < Kalender.TICKS_PRO_JAHR / 2)
+                continue;   // dieses Jahr schon geworfen
+            if (t.energie < FUCHS_WURF_MIN_ENERGIE)
+                continue;   // zu mager – vielleicht später im Mai
+
+            t.letzterWurfTick = tick;
+            int wurf = t.energie >= FUCHS_WURF_GROSS_ENERGIE ? 2 : 1;
+            for (int i = 0; i < wurf; i++)
+            {
+                Tier j = jungesTier(t);
+                j.welpe = true;
+                junge.add(j);
+                neu.add(new TickErgebnis.Geburt(j.id, j.art, t.id));
+            }
+        }
+
         for (Tier j : junge)
             tiere.put(j.id, j);   // erst jetzt, nach der Schleife
         geboren += junge.size();
 
+        // 4d. Abwandern: Ab September verlassen die Welpen den Bau der Mutter.
+        //     Die Welt sucht einen freien Bauplatz; gibt es keinen, wird der
+        //     nächste Kartenrand das Ziel und der Jungfuchs verlässt die Karte.
+        if (monat >= FUCHS_ABWANDERN_AB)
+        {
+            for (Tier t : tiere.values())
+            {
+                if (!t.welpe)
+                    continue;
+                t.welpe = false;
+                float[] platz = waehleBauPlatz();
+                if (platz[2] >= BAU_MIN_ABSTAND)
+                {
+                    t.bauX = platz[0];
+                    t.bauY = platz[1];
+                }
+                else if (erwachseneImBau(t.bauX, t.bauY) < FUECHSE_PRO_BAU)
+                {
+                    // Kein neuer Platz, aber im Bau der Mutter ist noch Platz: er bleibt
+                }
+                else
+                {
+                    t.abwandern = true;
+                    float[] rand = naechsterRandpunkt(t.x, t.y);
+                    t.bauX = rand[0];
+                    t.bauY = rand[1];
+                }
+            }
+        }
+
         return new TickErgebnis(angekommen, unterbrochen, gestorben, neu);
+    }
+
+    /** Wie viele Füchse (keine Welpen, keine Abwanderer) wohnen in diesem Bau? */
+    private int erwachseneImBau(float bx, float by)
+    {
+        int n = 0;
+        for (Tier t : tiere.values())
+            if (t.art == Art.FUCHS && !t.welpe && !t.abwandern && t.bauX == bx && t.bauY == by)
+                n++;
+        return n;
+    }
+
+    /** Der nächste Punkt auf dem Kartenrand – dorthin verschwindet ein Abwanderer. */
+    private float[] naechsterRandpunkt(float x, float y)
+    {
+        float links = x, rechts = breite() - x, unten = y, oben = hoehe() - y;
+        float min = Math.min(Math.min(links, rechts), Math.min(unten, oben));
+        if (min == links)
+            return new float[] { 0, y };
+        if (min == rechts)
+            return new float[] { breite(), y };
+        if (min == unten)
+            return new float[] { x, 0 };
+        return new float[] { x, hoehe() };
     }
 
     /** Wie viele Tiere dieser Art gerade leben. */
@@ -915,43 +1100,40 @@ public class Welt
         List<Boolean> versteckt = new ArrayList<>();
         List<Boolean> jung = new ArrayList<>();
         List<Boolean> liegend = new ArrayList<>();
-        List<Boolean> weiblich = new ArrayList<>();
-        List<Boolean> traechtigListe = new ArrayList<>();
         List<Float> fuechse = new ArrayList<>();
         List<Boolean> lauernd = new ArrayList<>();
+        List<Boolean> welpen = new ArrayList<>();
         List<Float> baue = new ArrayList<>();
         int traechtige = 0;
         for (Tier t : tiere.values())
         {
             if (t.art == Art.HASE)
             {
-                boolean tr = traechtig(t);
-                if (tr)
+                if (traechtig(t))
                     traechtige++;
                 hasen.add(t.x);
                 hasen.add(t.y);
                 versteckt.add(istHecke(t.x, t.y));
                 jung.add(!erwachsen(t));
                 liegend.add(liegt(t));
-                weiblich.add(t.weiblich);
-                traechtigListe.add(tr);
             }
             else
             {
                 fuechse.add(t.x);
                 fuechse.add(t.y);
                 lauernd.add(t.lauert);
-                baue.add(t.bauX);
-                baue.add(t.bauY);
+                welpen.add(t.welpe);
+                // Ein Abwanderer hat keinen Bau mehr (sein "Bau" ist nur ein Punkt am Rand)
+                baue.add(t.abwandern ? Float.NaN : t.bauX);
+                baue.add(t.abwandern ? Float.NaN : t.bauY);
             }
         }
 
         return new Schnappschuss(tick, veg, hk,
             zuArray(hasen), zuBoolArray(versteckt), zuBoolArray(jung), zuBoolArray(liegend),
-            zuBoolArray(weiblich), zuBoolArray(traechtigListe),
             traechtige,
-            zuArray(fuechse), zuBoolArray(lauernd), zuArray(baue),
-            geboren, gefressen, verhungert, altersschwach, verwaist, pausiert, tempo);
+            zuArray(fuechse), zuBoolArray(lauernd), zuBoolArray(welpen), zuArray(baue),
+            geboren, gefressen, verhungert, altersschwach, verwaist, abgewandert, pausiert, tempo);
     }
 
     private static float[] zuArray(List<Float> liste)
@@ -987,6 +1169,9 @@ public class Welt
         float dx = x2 - x1, dy = y2 - y1;
         return (float) Math.sqrt(dx * dx + dy * dy);
     }
+
+    /** Wie viele Angriffe seit Start gescheitert sind (Hase entwischt). */
+    public int getFehlgriffe() { return fehlgriffe; }
 
     public float breite() { return SPALTEN * ZELLE; }
     public float hoehe()  { return ZEILEN * ZELLE; }

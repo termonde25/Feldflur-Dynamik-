@@ -36,7 +36,7 @@ Prädation, Landwirtschaft/Mahd, Witterung – Quelle: Deutscher Jagdverband)
 
 ```
 feldflur/
-  Start.java              startet UmweltAgent, 20 Hasen, 3 Füchse, dann das libGDX-Fenster
+  Start.java              startet UmweltAgent, 40 Hasen, 2 Füchse, dann das libGDX-Fenster
   welt/                   reines Java, KEIN Jadex/libGDX (bis auf @NoCopy)
     Welt.java             Raster (Vegetation, Hecken) + Körper aller Tiere, alle Regeln
     Tier.java             Körper eines Tieres (package-private, gehört der Welt)
@@ -104,7 +104,7 @@ feldflur/
 - L3 Streifen: zufällig 3 m
 
 **Fuchs** (Microagent, soll BDI werden):
-- RUHEN mit Hysterese: ab Energie ≥ 95 am Bau, jagt wieder ab < 85 (FUCHS_HUNGER 0.1 → 5 s Ruhe); SUCHEN im Revier (30 m um den Bau) in Etappen;
+- **Ruht nie** (Fritz' Vorgabe: der Fuchs jagt immer, auch satt); SUCHEN im Revier (30 m um den Bau) in Etappen;
   JAGEN mit Fluchtweg-Abschneiden; LAUERN (35 %, 7 m vor dem Busch, in dem ein Hase
   verschwand; 7 s ohne / 15 s mit Hase in Sicht; danach 60 Runden Lauerpause);
   Ansprung aus der Lauer mit Sprint (8 Ticks ×1.8), `lohntAngriff` rechnet ehrlich
@@ -114,6 +114,12 @@ feldflur/
 **Welt-Regeln:** Füchse sehen Hasen im Busch nicht; Hasen sehen lauernde Füchse erst
 ab 2.5 m; Füchse sehen liegende Junghasen erst ab 2 m. **1 Hase pro Buschzelle**
 (liegende Junghasen zählen nicht); volle Zelle → Hase bleibt davor stehen.
+**Busch-Zeitlimit:** Ein Hase darf max. 5 s am Stück im Busch sitzen (`MAX_IM_BUSCH_TICKS` 100),
+dann `mussRaus`; draußen 3 s Sperre (`BUSCH_SPERRE_TICKS` 60). Gesperrt → Welt bietet keinen
+Busch an (`hatPlatz` false) und blockiert das Betreten von außen. Wahrnehmung `buschGesperrt`;
+HasenAgent: Zwang über allen Schichten → `buschVerlassen` (Seite weg vom Fuchs).
+Grund: Hasen saßen sonst für immer im Busch neben einem Fuchswelpen.
+Test (40/2, 5 J.): 2 von 3 Läufen Koexistenz über 5 Jahre.
 **Winter:** Hasen verbrauchen ×3 Energie (`WINTER_KAELTE`, Kälte), ein Bissen bringt nur
 50 % (`WINTER_NAEHRWERT`, Gras unter Schnee). Ohne Füchse verhungert trotzdem keiner
 (Gras reicht, und 600 Winterticks kosten ohne Kälte nur 24 Energie) – die Wirkung ist
@@ -131,13 +137,14 @@ Gras (z. B. Gras welkt im Winter). Optik: Schnee Dez–Feb, Herbstlaub rot/orang
 | 3 | Geburtsmechanik, Liegephase (10 s), Tarnung, Verwaist-Regel, Jungtiere | ✅ |
 | – | Buschplätze begrenzt, Geburtenrate gesenkt | ✅ |
 | 4 | Geschlechter, Paarungsbereitschaft, Partnersuche (L2), Trächtigkeit | ✅ |
+| 5 | Fuchs-Fortpflanzung: Welpen, Abwandern, neuer Bau / Karte verlassen | ✅ |
 
 **Stufe 4 – Inhalt:** Geschlecht (Start abwechselnd, Neugeborene 50:50), `paarungsbereit` in der Welt
 (erwachsen, Frühling/Sommer, Energie ≥ 60; Weibchen nicht trächtig und WURF_PAUSE 400
 nach dem Wurf; Männchen MAENNCHEN_PAUSE 100), `Sichtung` hat `weiblich`/`paarungsbereit`,
 `Wahrnehmung` hat `weiblich`/`traechtig`/`paarungsbereit`, Dienst `paaren(id, partnerId)`
 (Welt prüft wie bei `fangen`), Tragzeit 280 Ticks, Wurf 1–MAX_WURF (2), Statusleiste zeigt
-trächtige Weibchen; im Feld tragen Weibchen einen weißen Punkt (groß = trächtig). Platzhalter-Regel `kannWerfen` ist entfernt.
+trächtige Weibchen (Punkt-Markierung im Feld wurde wieder entfernt). Platzhalter-Regel `kannWerfen` ist entfernt.
 Testergebnis ohne Füchse (3 Läufe, 11.12.2026): 20 → 42–44 → 92–101 → 194–195 Hasen
 (Jahresanfang), 0 Fehlversuche bei `paaren`, keine Hungertode.
 
@@ -145,19 +152,38 @@ Testergebnis ohne Füchse (3 Läufe, 11.12.2026): 20 → 42–44 → 92–101 �
 
 ## Roadmap (abgestimmte Reihenfolge)
 
-### Stufe 5 – Fuchs-Fortpflanzung (abgestimmtes Design)
-- Füchse haben **kein Geschlecht und keine Partnersuche** (bewusste Vereinfachung).
-- Im **Frühling** bekommt ein Fuchs einen Wurf, **wenn seine Energie hoch genug** ist.
-  Wurfgröße abhängig vom Futter.
-- **Welpen** bleiben in der Nähe des Baus, **jagen nicht und verlieren keine Energie**;
-  stattdessen verliert die **Mutter zusätzlich Energie pro Welpe** (Füttern abstrahiert).
-- Im **Herbst** wandert der Jungfuchs ab: Die Welt wählt einen neuen Bauplatz
-  (`waehleBauPlatz`), der Jungfuchs **läuft sichtbar dorthin**. Gibt es keinen freien
-  Platz, verlässt er die Karte („abgewandert“, eigener Zähler).
-- `FuchsAgent(int id)`-Konstruktor existiert schon; `jungesTier` setzt für Füchse bereits
-  `bauX/bauY` der Mutter. Der FuchsAgent liest seinen Bau aktuell aus der ersten
-  Position → für Welpen/Abwanderer muss der Bau über die Wahrnehmung kommen.
-- `starteNeugeborene` im UmweltAgent gibt schon „Fuchs X hat N Junge bekommen“ aus.
+### Stufe 5 – Fuchs-Fortpflanzung (umgesetzt)
+- Füchse ohne Geschlecht/Partnersuche (bewusste Vereinfachung).
+- **Wurf** (Welt, Schritt 4c): April/Mai, einmal pro Jahr, sobald Energie ≥ 70;
+  1 Welpe, ab Energie 85 → 2.
+- **Welpen** (`Tier.welpe`): kein Hunger, können nicht fangen; Mutter zahlt
+  `FUCHS_WELPEN_KOSTEN` 0.02 pro Welpe und Tick. Mutter tot → Welpen „verwaist“.
+  Agent: sitzt meist still, tollt selten (3 %/Runde) bis 3 m um den Bau.
+- **Abwandern** (Welt, Schritt 4d): ab September; `waehleBauPlatz` (liefert jetzt auch den
+  Abstand) → Abstand ≥ `BAU_MIN_ABSTAND` (jetzt 25 m): neuer Bau, sonst `abwandern = true`,
+  Ziel = nächster Kartenrand, dort entfernt („abgewandert“, eigener Zähler).
+- Agent liest den Bau aus der **Wahrnehmung** (`bauX/bauY/welpe/abwandern`); neuer Bau →
+  altes Revier vergessen (Belief-Revision), außerhalb des Reviers erst zum Bau laufen.
+- Anzeige: Welpen klein orange, „Fuechse N (davon W Welpen)“, „Abgewandert N“.
+- Test (echte Agenten, 5 Jahre, 40 Hasen/2 Füchse): 2 von 3 Läufen Koexistenz,
+  Füchse pendeln 2 (Frühjahr) ↔ 5–8 (Spätsommer), Hasen 60–200. Bei 25 m Bauabstand
+  und 20/3 starben die Füchse immer im 2. Jahr aus (Hasen leergefressen).
+- **Danach: Fuchs jagt immer** (RUHEN entfernt). Damit er die Hasen nicht ausrottet:
+  `FANG_QUOTE` 0.4 in `Welt.fangen` (Fehlgriff → Hase spurtet `HAKEN_TICKS` 20, Fuchs steht
+  20 Ticks still, Konsole „greift daneben“) und `MAX_WURF` 2 → 3.
+  Erkenntnis: Die Fangquote allein senkt die Fänge kaum – ein Fuchs, der nie ruht, hat
+  genug Begegnungen. Was zählt, ist die Hasen-Vermehrung. Mütter mit Welpen verhungern
+  am ehesten (→ Welpen verwaist).
+  Test (40/2, 5 Jahre, 3 Läufe): Koexistenz 3–5 Jahre (1 Lauf volle 5 Jahre), Hasen 25–80,
+  2–6 Füchse, 15–45 Fänge pro Halbjahr. Mit MAX_WURF 2 starben Füchse meist im 2.–3. Jahr.
+  Achtung Testaufbau: Kopflos-Test muss 40/2 starten (Startbestand aus Start.java).
+- **Mehr Jungfüchse behalten?** Getestet (40/2, 5 J., je 3 Läufe): Bauabstand 30 m oder
+  `FUECHSE_PRO_BAU` 2 → 6–8 Füchse im 2. Sommer, Hasen fallen auf 6–20, Füchse in allen
+  6 Läufen bis Jahr 3–4 ausgestorben. Funktion „Bau teilen“ ist eingebaut, steht auf 1.
+- **Fritz' Entscheidung (12.12.2026): `BAU_MIN_ABSTAND` 25 m** – er will jetzt schon mehr
+  Füchse auf der Karte, Abstand später (größeres Feld) wieder hochsetzen.
+  Test 25 m: 5–7 Füchse im 1.–2. Sommer, Hasen fallen im 2. Jahr auf 3–18; Füchse in
+  2 von 3 Läufen bis Jahr 3 ausgestorben, 1 Lauf bis Jahr 5; einmal Hasen ausgestorben.
 
 ### Landschaft
 - **Größeres Feld** (z. B. 300 × 200 m) mit **Zoom (Mausrad) und Verschieben (Ziehen)**
@@ -198,7 +224,7 @@ Testergebnis ohne Füchse (3 Läufe, 11.12.2026): 20 → 42–44 → 92–101 �
 - [x] Hase: bewegt sich, sucht Nahrung, stirbt (Alter, Hunger, gefressen)
 - [x] Hase: pflanzt sich saisonal fort (mit Stufe 4)
 - [x] Fuchs: bewegt sich, jagt, stirbt
-- [ ] Fuchs: pflanzt sich fort (Stufe 5)
+- [x] Fuchs: pflanzt sich fort (Stufe 5)
 - [x] nachwachsende Vegetation
 - [x] Start/Pause
 - [ ] Startparameter

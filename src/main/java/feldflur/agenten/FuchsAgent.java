@@ -26,8 +26,8 @@ import jadex.requiredservice.IRequiredServiceFeature;
  *   - in welchem Busch sich gerade ein Hase versteckt (falls er das gesehen hat)
  *
  * Verhalten:
- *   RUHEN   – satt (Energie >= SATT): zum Bau gehen und ausruhen, bis die Energie
- *             unter WIEDER_HUNGRIG fällt (Hysterese), keine Jagd
+ * Ein Fuchs ruht nie: Er jagt immer, auch satt. Dass er die Hasen nicht
+ * ausrottet, liegt an der Welt – die meisten Angriffe scheitern (Fangquote).
  *   SUCHEN  – kein Hase in Sicht: Revier in Etappen absuchen
  *   JAGEN   – Hase in Sicht: Fluchtweg abschneiden, dann zuschlagen
  *   LAUERN  – (nur manchmal) Hase ist in einen bekannten Busch geflüchtet:
@@ -35,6 +35,13 @@ import jadex.requiredservice.IRequiredServiceFeature;
  *             anspringen, sobald der Fuchs ihn erwischt ODER ihm den Weg zur
  *             Deckung abschneiden kann. Ohne Hasen in Sicht nach 7 s aufgeben,
  *             mit Hasen in Sicht bis zu 15 s warten. Danach eine Lauer-Pause.
+ *
+ * Nachwuchs (Stufe 5):
+ *   WELPE    – bleibt am Bau der Mutter, sitzt meist still und tollt ab und zu
+ *              ein kleines Stück herum (höchstens WELPEN_RADIUS vom Bau)
+ *   UMZIEHEN – ab September gibt die Welt dem Jungfuchs einen neuen Bau:
+ *              er vergisst sein altes Revier (Belief-Revision) und läuft hin
+ *   ABWANDERN – kein Bauplatz frei: direkt zum Kartenrand und weg
  *
  * Später (Phase 3) wird daraus ein BDI-Agent mit Ziel "SattWerden".
  */
@@ -53,14 +60,6 @@ public class FuchsAgent
     /** Suchziele halten so viel Abstand zum Kartenrand (Meter). */
     private static final float RAND = 1f;
 
-    /** Ab dieser Energie ist der Fuchs satt: Er hört auf zu jagen und ruht am Bau. */
-    private static final float SATT = 95f;
-
-    /**
-     * Erst unter dieser Energie jagt ein ruhender Fuchs wieder (Hysterese wie beim Hasen).
-     * Bei FUCHS_HUNGER 0.1 dauert die Ruhe 95 -> 85 nur 100 Ticks = 5 s.
-     */
-    private static final float WIEDER_HUNGRIG = 85f;
 
     // ---------- Lauern ----------
 
@@ -99,6 +98,14 @@ public class FuchsAgent
      */
     private static final float DECKUNGS_RAND = 1f;
 
+    // ---------- Welpen ----------
+
+    /** So weit entfernt sich ein Welpe höchstens vom Bau (Meter). */
+    private static final float WELPEN_RADIUS = 3f;
+
+    /** Mit dieser Wahrscheinlichkeit pro Runde tollt ein Welpe los (sonst sitzt er still). */
+    private static final float TOLL_CHANCE = 0.03f;
+
     /** Kennzeichen für "noch keine ID – erst bei der Umwelt anmelden". */
     private static final int NEU = -1;
 
@@ -120,9 +127,6 @@ public class FuchsAgent
 
     /** Wie viele Runden er noch nicht wieder lauern darf. */
     private int lauerPause = 0;
-
-    /** Ruht er gerade (satt geworden und noch nicht wieder hungrig)? */
-    private boolean ruht = false;
 
     /** Aktuelles Suchziel im Revier (NaN = noch keins). */
     private float suchZielX = Float.NaN, suchZielY = Float.NaN;
@@ -149,11 +153,12 @@ public class FuchsAgent
         if (id == NEU)
             id = umwelt.anmelden(Art.FUCHS).get();
 
-        // Der Fuchs startet an seinem Bau und merkt sich, wo der ist
+        // Wo sein Bau ist, sagt ihm die Welt (Welpen wohnen im Bau der Mutter)
         Wahrnehmung erste = umwelt.wasIstInMeinerNaehe(id).get();
-        bauX = erste.x();
-        bauY = erste.y();
-        System.out.printf("Fuchs %d hat seinen Bau bei (%.0f | %.0f)%n", id, bauX, bauY);
+        bauX = erste.bauX();
+        bauY = erste.bauY();
+        System.out.printf("Fuchs %d %s bei (%.0f | %.0f)%n", id,
+            erste.welpe() ? "ist ein Welpe im Bau" : "hat seinen Bau", bauX, bauY);
 
         IExecutionFeature exe = agent.getFeature(IExecutionFeature.class);
         exe.scheduleStep(new Runnable()
@@ -170,28 +175,26 @@ public class FuchsAgent
                     agent.terminate();   // verhungert oder altersschwach -> Agent beendet sich
                     return;
                 }
+                pruefeBau(w);
                 lerneBuesche(w);
                 Sichtung hase = w.naechstes(Art.HASE);
 
-                // 2. Entscheiden + 3. Handeln
-                // Hysterese: ab SATT ruhen, erst unter WIEDER_HUNGRIG wieder jagen.
-                // Dazwischen bleibt er bei dem, was er gerade tut.
-                if (w.energie() >= SATT)
-                    ruht = true;
-                else if (w.energie() < WIEDER_HUNGRIG)
-                    ruht = false;
-
-                if (ruht)
+                // Welpen und Abwanderer: eigenes, einfaches Verhalten statt Jagd
+                if (w.abwandern())
                 {
-                    // Satt: nicht jagen, sondern am Bau ausruhen (spart Hasen für später)
-                    if (versteck != null)
-                        beendeLauern("ist satt und hört auf zu lauern");
-                    letzterHaseX = Float.NaN;
-                    letzterHaseY = Float.NaN;
-                    suchZielX = Float.NaN;
-                    ruhen(w);
+                    zumRand(w);
+                    exe.scheduleStep(this);
+                    return;
                 }
-                else if (hase != null)
+                if (w.welpe())
+                {
+                    tollen(w);
+                    exe.scheduleStep(this);
+                    return;
+                }
+
+                // 2. Entscheiden + 3. Handeln (ein Fuchs jagt immer – kein Ruhen)
+                if (hase != null)
                 {
                     letzterHaseX = hase.x();
                     letzterHaseY = hase.y();
@@ -369,29 +372,71 @@ public class FuchsAgent
     /** SUCHEN: in Etappen zu einem Suchziel im Revier. */
     private void revierAbsuchen(Wahrnehmung w)
     {
+        if (Math.hypot(bauX - w.x(), bauY - w.y()) > Welt.REVIER_RADIUS)
+        {
+            // Außerhalb des Reviers (z. B. nach dem Umzug): erst zum neuen Bau
+            float[] ziel = schrittRichtung(w.x(), w.y(), bauX, bauY, SUCH_SCHRITT);
+            umwelt.bewegeZu(id, ziel[0], ziel[1]).get();
+            return;
+        }
         float[] ziel = planRevierAbsuchen(w);
         umwelt.bewegeZu(id, ziel[0], ziel[1]).get();
     }
 
     /**
-     * RUHEN: zum Bau zurück und dort bleiben, bis der Hunger wiederkommt.
-     * Am Bau "wartet" er, indem er zur eigenen Position läuft (dauert einen Tick).
+     * WELPE: meistens still am Bau sitzen, ab und zu ein kleines Stück tollen.
+     * Hat er sich zu weit entfernt, zurück zum Bau.
      */
-    private void ruhen(Wahrnehmung w)
+    private void tollen(Wahrnehmung w)
     {
-        boolean amBau = Math.hypot(bauX - w.x(), bauY - w.y()) < 1f;
-        if (amBau)
-            umwelt.bewegeZu(id, w.x(), w.y()).get();   // einen Tick ausruhen
-        else
+        double vomBau = Math.hypot(bauX - w.x(), bauY - w.y());
+        if (vomBau > WELPEN_RADIUS)
         {
-            float[] ziel = schrittRichtung(w.x(), w.y(), bauX, bauY, SUCH_SCHRITT);
+            float[] ziel = schrittRichtung(w.x(), w.y(), bauX, bauY, 1f);
             umwelt.bewegeZu(id, ziel[0], ziel[1]).get();
         }
+        else if (zufall.nextFloat() < TOLL_CHANCE)
+        {
+            // Zufälliger Punkt im Umkreis des Baus
+            double winkel = zufall.nextDouble() * 2 * Math.PI;
+            float weite = zufall.nextFloat() * WELPEN_RADIUS;
+            umwelt.bewegeZu(id, bauX + (float) Math.cos(winkel) * weite,
+                                bauY + (float) Math.sin(winkel) * weite).get();
+        }
+        else
+            umwelt.bewegeZu(id, w.x(), w.y()).get();   // einen Tick sitzen bleiben
+    }
+
+    /** ABWANDERN: Kein Platz für einen eigenen Bau – direkt zum Rand, dort verlässt er die Karte. */
+    private void zumRand(Wahrnehmung w)
+    {
+        umwelt.bewegeZu(id, bauX, bauY).get();
     }
 
     // ------------------------------------------------------------------
     // Entscheidungshilfen
     // ------------------------------------------------------------------
+
+    /**
+     * Hat die Welt mir einen neuen Bau gegeben (Abwandern im Herbst)?
+     * Dann ist das alte Wissen wertlos: Büsche, Lauerplatz und Suchziel gehören
+     * zum alten Revier -> vergessen (Belief-Revision).
+     */
+    private void pruefeBau(Wahrnehmung w)
+    {
+        if (w.bauX() == bauX && w.bauY() == bauY)
+            return;
+        bauX = w.bauX();
+        bauY = w.bauY();
+        bekannteBuesche.clear();
+        versteck = null;
+        suchZielX = Float.NaN;
+        suchZielY = Float.NaN;
+        if (w.abwandern())
+            System.out.printf("Fuchs %d findet keinen freien Bauplatz und wandert ab%n", id);
+        else
+            System.out.printf("Fuchs %d verlässt den Bau der Mutter und zieht nach (%.0f | %.0f)%n", id, bauX, bauY);
+    }
 
     private boolean amLauerplatz(Wahrnehmung w)
     {

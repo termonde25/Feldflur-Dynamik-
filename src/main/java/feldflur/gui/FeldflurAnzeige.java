@@ -150,17 +150,15 @@ public class FeldflurAnzeige extends ApplicationAdapter
         stift.setColor(0.3f, 0.15f, 0.05f, 1);
         float[] b = s.bauXY();
         for (int i = 0; i < b.length; i += 2)
-            stift.rect(b[i] - 0.9f, b[i + 1] - 0.9f, 1.8f, 1.8f);
+            if (!Float.isNaN(b[i]))   // Abwanderer haben keinen Bau
+                stift.rect(b[i] - 0.9f, b[i + 1] - 0.9f, 1.8f, 1.8f);
 
         // Hasen: braun auf dem Feld, hell sandfarben wenn im Busch versteckt.
         // Größe: Erwachsene groß, Jungtiere kleiner, liegende Junghasen winzig und graubraun.
-        // Weibchen tragen einen kleinen weißen Punkt, trächtige Weibchen einen großen.
         float[] h = s.hasenXY();
         boolean[] versteckt = s.hasenVersteckt();
         boolean[] jung = s.hasenJung();
         boolean[] liegt = s.hasenLiegt();
-        boolean[] weiblich = s.hasenWeiblich();
-        boolean[] traechtig = s.hasenTraechtig();
         for (int i = 0; i < versteckt.length; i++)
         {
             float radius = 0.8f;
@@ -179,21 +177,20 @@ public class FeldflurAnzeige extends ApplicationAdapter
                     radius = 0.55f;
             }
             stift.circle(h[i * 2], h[i * 2 + 1], radius, 12);
-
-            // Geschlecht als Punkt in der Mitte (liegende Junghasen ohne – die sind getarnt)
-            if (weiblich[i] && !liegt[i])
-            {
-                stift.setColor(1f, 1f, 1f, 1);   // weiß
-                stift.circle(h[i * 2], h[i * 2 + 1], traechtig[i] ? 0.45f : 0.2f, 10);
-            }
         }
 
-        // Füchse: rot; auf der Lauer dunkelrot und kleiner (geduckt)
+        // Füchse: rot; auf der Lauer dunkelrot und kleiner (geduckt); Welpen klein und orange
         float[] f = s.fuchsXY();
         boolean[] lauert = s.fuchsLauert();
+        boolean[] welpe = s.fuchsWelpe();
         for (int i = 0; i < lauert.length; i++)
         {
-            if (lauert[i])
+            if (welpe[i])
+            {
+                stift.setColor(0.95f, 0.45f, 0.15f, 1);
+                stift.circle(f[i * 2], f[i * 2 + 1], 0.6f, 12);
+            }
+            else if (lauert[i])
             {
                 stift.setColor(0.45f, 0.05f, 0.05f, 1);
                 stift.circle(f[i * 2], f[i * 2 + 1], 0.9f, 16);
@@ -340,31 +337,30 @@ public class FeldflurAnzeige extends ApplicationAdapter
         for (boolean j : s.hasenJung())
             if (j)
                 jungeHasen++;
+        int welpen = 0;
+        for (boolean w : s.fuchsWelpe())
+            if (w)
+                welpen++;
 
         // Zeile 1 links: Datum und Bestand
         String oben = String.format(
-            "Jahr %d  %s (%s)      Hasen %d (davon %d jung, %d traechtig)    Fuechse %d",
+            "Jahr %d  %s (%s)      Hasen %d (davon %d jung, %d traechtig)    Fuechse %d (davon %d Welpen)",
             Kalender.jahr(s.tick()),
             Kalender.monatsName(s.tick()),
             Kalender.jahreszeit(s.tick()).anzeige,
             hasen, jungeHasen, s.traechtig(),
-            s.fuchsXY().length / 2);
+            s.fuchsXY().length / 2, welpen);
 
         // Zeile 2 links: Geburten und Todesursachen
         String unten = String.format(
-            "Geboren %d      Tote: %d gefressen, %d verhungert, %d alt, %d verwaist",
-            s.geboren(), s.gefressen(), s.verhungert(), s.altersschwach(), s.verwaist());
+            "Geboren %d   Abgewandert %d   Tote: %d gefressen, %d verhungert, %d alt, %d verwaist",
+            s.geboren(), s.abgewandert(), s.gefressen(), s.verhungert(), s.altersschwach(), s.verwaist());
 
         // Zeile 1 rechts: Zustand und kurze Tastenhilfe
         String zustand = s.pausiert() ? "PAUSE" : "x" + s.tempo();
         String rechts = zustand + "    Leertaste: Pause   1/2/3: Tempo";
         textMass.setText(schrift, rechts);
         float rechtsBreite = textMass.width;
-
-        // Zeile 2 rechts: Legende für die Hasen-Markierung
-        String legende = "weisser Punkt: Weibchen (gross = traechtig)";
-        textMass.setText(schrift, legende);
-        float legendeBreite = textMass.width;
 
         // y = Oberkante des Textes; zwei Zeilen gleichmäßig verteilt
         float zeilenAbstand = LEISTE_HOEHE / 2f;
@@ -377,7 +373,6 @@ public class FeldflurAnzeige extends ApplicationAdapter
         schrift.draw(textStift, oben, 12, yOben);
         schrift.draw(textStift, unten, 12, yUnten);
         schrift.draw(textStift, rechts, breite - rechtsBreite - 12, yOben);
-        schrift.draw(textStift, legende, breite - legendeBreite - 12, yUnten);
         textStift.end();
     }
 
