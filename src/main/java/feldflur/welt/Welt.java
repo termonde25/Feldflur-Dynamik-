@@ -43,16 +43,29 @@ public class Welt
     public static final float WACHSTUM_WINTER = 0.00003f;
     /** So viel Energie verliert ein Hase pro Tick. */
     public static final float HASE_HUNGER = 0.04f;
+    /**
+     * Winter: Kälte kostet Kraft (Körperwärme halten). Hasen verbrauchen
+     * dann so viel mal mehr Energie pro Tick.
+     */
+    public static final float WINTER_KAELTE = 3f;
     /** So viel Gras frisst ein Hase pro Fress-Tick. */
     public static final float BISS = 0.005f;
     /** So viel Energie bringt 1.0 Gras. */
     public static final float ENERGIE_PRO_GRAS = 100f;
+    /**
+     * Winter: Das Gras liegt unter Schnee, der Hase muss erst scharren.
+     * Ein Bissen bringt nur diesen Anteil der Energie.
+     */
+    public static final float WINTER_NAEHRWERT = 0.5f;
     /** Unter diesem Grasstand lohnt sich Fressen nicht. */
     public static final float MIN_GRAS = 0.15f;
 
     // ---------- Fuchs-Hunger ----------
-    /** So viel Energie verliert ein Fuchs pro Tick (von 100 auf 0 in 2000 Ticks = 100 s). */
-    public static final float FUCHS_HUNGER = 0.05f;
+    /**
+     * So viel Energie verliert ein Fuchs pro Tick (von 100 auf 0 in 1000 Ticks = 50 s).
+     * 0.1 x 2400 = 240 Energie pro Jahr -> rund 6-10 Hasen pro Jahr und Fuchs.
+     */
+    public static final float FUCHS_HUNGER = 0.1f;
     /** So viel Energie bringt ein gefressener Hase. */
     public static final float FUCHS_ENERGIE_PRO_HASE = 40f;
 
@@ -74,14 +87,25 @@ public class Welt
     /** Energie eines neugeborenen Tieres. */
     public static final float JUNGE_START_ENERGIE = 60f;
 
-    // PLATZHALTER bis Stufe 4: Jeder erwachsene, satte Hase kann im Frühling/Sommer
-    // Junge bekommen – noch ohne Geschlechter, Partner und Trächtigkeit.
-    /** Chance pro Tick, Junge zu bekommen (im Schnitt ca. alle 1700 Ticks = 85 s). */
-    public static final float WURF_WAHRSCHEINLICHKEIT = 0.0006f;
-    /** Mindestabstand zwischen zwei Würfen (600 Ticks = 3 Monate). */
-    public static final int WURF_ABSTAND = 600;
-    /** Nur wer mindestens so viel Energie hat, bekommt Junge. */
-    public static final float WURF_MIN_ENERGIE = 60f;
+    // ---------- Paarung und Trächtigkeit (Hasen) ----------
+    // Paarungszeit ist Frühling und Sommer. Ein Männchen sucht ein paarungsbereites
+    // Weibchen, die Welt prüft die Paarung (paaren), danach ist das Weibchen trächtig.
+    /** So nah müssen Männchen und Weibchen beieinander sein (Meter). */
+    public static final float PAARUNGS_RADIUS = 1.5f;
+    /** Nur wer mindestens so viel Energie hat, ist paarungsbereit. */
+    public static final float PAARUNG_MIN_ENERGIE = 60f;
+    /** Tragzeit: ca. 6 Wochen = 280 Ticks (14 s). */
+    public static final int TRAGZEIT_TICKS = 280;
+    /** Nach einem Wurf säugt das Weibchen und ist so lange nicht paarungsbereit (ca. 2 Monate). */
+    public static final int WURF_PAUSE = 400;
+    /** Nach einer Paarung ist ein Männchen so lange nicht paarungsbereit (5 s). */
+    public static final int MAENNCHEN_PAUSE = 100;
+    /**
+     * Höchstens so viele Junge pro Wurf. Echte Häsinnen bekommen 1–4, aber bei uns
+     * fehlen noch Wetter, Krankheiten und Mahd, die viele Junghasen töten –
+     * kleinere Würfe gleichen das vorerst aus.
+     */
+    public static final int MAX_WURF = 2;
     /** So viel Energie kostet die Mutter jedes Junge. */
     public static final float WURF_KOSTEN_PRO_JUNGEM = 6f;
 
@@ -114,6 +138,7 @@ public class Welt
     private int altersschwach = 0;
     private int verwaist = 0;
     private int geboren = 0;
+    private int startHasen = 0;   // zum abwechselnden Verteilen der Geschlechter
 
     public Welt()
     {
@@ -268,6 +293,11 @@ public class Welt
             t.bauX = x;
             t.bauY = y;
         }
+        else
+        {
+            // Startbestand: abwechselnd Weibchen und Männchen -> genau halbe-halbe
+            t.weiblich = startHasen++ % 2 == 0;
+        }
 
         // Unterschiedlich satt starten, damit nicht alle gleichzeitig hungrig werden
         t.energie = art == Art.HASE
@@ -305,7 +335,10 @@ public class Welt
         j.erwachsenAbTick = tick + erwachsenTicks(mutter.art);
 
         if (mutter.art == Art.HASE)
+        {
             j.liegtBisTick = tick + LIEGE_TICKS;   // erst mal still liegen
+            j.weiblich = zufall.nextBoolean();     // Geschlecht: 50 : 50
+        }
         else
         {
             j.bauX = mutter.bauX;                  // Fuchswelpen wohnen im Bau der Mutter (Stufe 5)
@@ -338,6 +371,61 @@ public class Welt
     private boolean erwachsen(Tier t)
     {
         return tick >= t.erwachsenAbTick;
+    }
+
+    /** Ist gerade Paarungszeit (Frühling oder Sommer)? */
+    private boolean paarungszeit()
+    {
+        Jahreszeit jz = jahreszeit();
+        return jz == Jahreszeit.FRUEHLING || jz == Jahreszeit.SOMMER;
+    }
+
+    /** Trägt dieses Weibchen gerade Junge aus? */
+    private boolean traechtig(Tier t)
+    {
+        return t.wurfTick >= 0;
+    }
+
+    /**
+     * Ist dieser Hase gerade bereit zur Paarung?
+     * Beide: erwachsen, Paarungszeit, satt genug.
+     * Weibchen: nicht trächtig und nicht mehr am Säugen (WURF_PAUSE).
+     * Männchen: letzte Paarung lange genug her (MAENNCHEN_PAUSE).
+     */
+    private boolean paarungsbereit(Tier t)
+    {
+        if (t.art != Art.HASE || !erwachsen(t) || !paarungszeit() || t.energie < PAARUNG_MIN_ENERGIE)
+            return false;
+        if (t.weiblich)
+            return !traechtig(t) && tick - t.letzterWurfTick >= WURF_PAUSE;
+        return tick - t.letztePaarungTick >= MAENNCHEN_PAUSE;
+    }
+
+    /**
+     * Zwei Hasen versuchen sich zu paaren. Die Welt entscheidet eindeutig
+     * (wie beim Fangen): Nur ein Männchen und ein Weibchen, beide bereit,
+     * nah genug beieinander. Danach ist das Weibchen trächtig.
+     *
+     * @return true, wenn die Paarung geklappt hat
+     */
+    public boolean paaren(int id, int partnerId)
+    {
+        Tier a = tiere.get(id);
+        Tier b = tiere.get(partnerId);
+        if (a == null || b == null || a == b)
+            return false;
+        if (a.weiblich == b.weiblich)
+            return false;   // nur Männchen + Weibchen
+        if (!paarungsbereit(a) || !paarungsbereit(b))
+            return false;   // prüft auch: beides Hasen, erwachsen, Paarungszeit
+        if (abstand(a.x, a.y, b.x, b.y) > PAARUNGS_RADIUS)
+            return false;
+
+        Tier weibchen = a.weiblich ? a : b;
+        Tier maennchen = a.weiblich ? b : a;
+        weibchen.wurfTick = tick + TRAGZEIT_TICKS;
+        maennchen.letztePaarungTick = tick;
+        return true;
     }
 
     /**
@@ -450,7 +538,8 @@ public class Welt
             return false;
 
         vegetation[sx][sy] -= menge;
-        t.energie = Math.min(100f, t.energie + menge * ENERGIE_PRO_GRAS);
+        float naehrwert = jahreszeit() == Jahreszeit.WINTER ? WINTER_NAEHRWERT : 1f;   // Schnee scharren kostet Kraft
+        t.energie = Math.min(100f, t.energie + menge * ENERGIE_PRO_GRAS * naehrwert);
         setzeZiel(id, t.x, t.y);   // Fressen dauert einen Tick
         return true;
     }
@@ -513,7 +602,8 @@ public class Welt
         {
             if (!kannSehen(t, o))
                 continue;
-            gesehen.add(new Sichtung(o.id, o.art, o.x, o.y, abstand(t.x, t.y, o.x, o.y)));
+            gesehen.add(new Sichtung(o.id, o.art, o.x, o.y, abstand(t.x, t.y, o.x, o.y),
+                o.weiblich, paarungsbereit(o)));
         }
 
         // Alle Zellen in Sichtweite durchgehen: Büsche sammeln, nächsten Busch
@@ -565,6 +655,7 @@ public class Welt
         float grasHier = imBusch ? 0f : vegetation[zelleX(t.x)][zelleY(t.y)];
 
         return new Wahrnehmung(true, t.x, t.y, t.energie, jahreszeit(), liegt(t), erwachsen(t),
+            t.weiblich, traechtig(t), paarungsbereit(t),
             imBusch, grasHier,
             heckeX, heckeY, futterX, futterY,
             List.copyOf(gesehen), List.copyOf(buesche));
@@ -685,11 +776,14 @@ public class Welt
 
         // 3c. Stoffwechsel: alle Tiere werden hungrig
         //     (außer liegende Junghasen – die werden von der Mutter gesäugt)
+        boolean winter = jahreszeit() == Jahreszeit.WINTER;
         for (Tier t : tiere.values())
         {
             if (liegt(t))
                 continue;
             float hunger = t.art == Art.HASE ? HASE_HUNGER : FUCHS_HUNGER;
+            if (t.art == Art.HASE && winter)
+                hunger *= WINTER_KAELTE;   // Kälte: mehr Energie für Körperwärme
             t.energie = Math.max(0f, t.energie - hunger);
         }
 
@@ -734,17 +828,20 @@ public class Welt
             }
         }
 
-        // 4c. Neugeborene einfügen
+        // 4c. Neugeborene einfügen: Bei wem ist die Tragzeit um?
+        //     (Stirbt ein trächtiges Weibchen, sterben die Ungeborenen einfach mit.)
         List<TickErgebnis.Geburt> neu = new ArrayList<>();
         List<Tier> junge = new ArrayList<>();
         int hasen = anzahl(Art.HASE);
         for (Tier t : tiere.values())
         {
-            if (!kannWerfen(t, hasen))
+            if (!traechtig(t) || tick < t.wurfTick)
                 continue;
 
-            int wurf = 1 + zufall.nextInt(3);              // 1 bis 3 Junge
-            wurf = Math.min(wurf, MAX_HASEN - hasen);      // Obergrenze beachten
+            t.wurfTick = -1;                               // nicht mehr trächtig
+            t.letzterWurfTick = tick;                      // ab jetzt Säugepause
+            int wurf = 1 + zufall.nextInt(MAX_WURF);       // 1 bis MAX_WURF Junge
+            wurf = Math.max(0, Math.min(wurf, MAX_HASEN - hasen));   // Obergrenze beachten
             for (int i = 0; i < wurf; i++)
             {
                 Tier j = jungesTier(t);
@@ -752,35 +849,13 @@ public class Welt
                 neu.add(new TickErgebnis.Geburt(j.id, j.art, t.id));
             }
             hasen += wurf;
-            t.energie -= wurf * WURF_KOSTEN_PRO_JUNGEM;
-            t.letzterWurfTick = tick;
+            t.energie = Math.max(1f, t.energie - wurf * WURF_KOSTEN_PRO_JUNGEM);
         }
         for (Tier j : junge)
             tiere.put(j.id, j);   // erst jetzt, nach der Schleife
         geboren += junge.size();
 
         return new TickErgebnis(angekommen, unterbrochen, gestorben, neu);
-    }
-
-    /**
-     * PLATZHALTER bis Stufe 4: Bekommt dieser Hase jetzt Junge?
-     * Erwachsen, satt, Frühling/Sommer, letzter Wurf lange genug her,
-     * Platz für weitere Hasen – und dann ein bisschen Zufall.
-     *
-     * @param hasen wie viele Hasen es gerade gibt (inklusive der eben Geborenen)
-     */
-    private boolean kannWerfen(Tier t, int hasen)
-    {
-        if (t.art != Art.HASE || !erwachsen(t))
-            return false;
-        Jahreszeit jz = jahreszeit();
-        if (jz != Jahreszeit.FRUEHLING && jz != Jahreszeit.SOMMER)
-            return false;
-        if (t.energie < WURF_MIN_ENERGIE || tick - t.letzterWurfTick < WURF_ABSTAND)
-            return false;
-        if (hasen >= MAX_HASEN)
-            return false;
-        return zufall.nextFloat() < WURF_WAHRSCHEINLICHKEIT;
     }
 
     /** Wie viele Tiere dieser Art gerade leben. */
@@ -840,18 +915,26 @@ public class Welt
         List<Boolean> versteckt = new ArrayList<>();
         List<Boolean> jung = new ArrayList<>();
         List<Boolean> liegend = new ArrayList<>();
+        List<Boolean> weiblich = new ArrayList<>();
+        List<Boolean> traechtigListe = new ArrayList<>();
         List<Float> fuechse = new ArrayList<>();
         List<Boolean> lauernd = new ArrayList<>();
         List<Float> baue = new ArrayList<>();
+        int traechtige = 0;
         for (Tier t : tiere.values())
         {
             if (t.art == Art.HASE)
             {
+                boolean tr = traechtig(t);
+                if (tr)
+                    traechtige++;
                 hasen.add(t.x);
                 hasen.add(t.y);
                 versteckt.add(istHecke(t.x, t.y));
                 jung.add(!erwachsen(t));
                 liegend.add(liegt(t));
+                weiblich.add(t.weiblich);
+                traechtigListe.add(tr);
             }
             else
             {
@@ -865,6 +948,8 @@ public class Welt
 
         return new Schnappschuss(tick, veg, hk,
             zuArray(hasen), zuBoolArray(versteckt), zuBoolArray(jung), zuBoolArray(liegend),
+            zuBoolArray(weiblich), zuBoolArray(traechtigListe),
+            traechtige,
             zuArray(fuechse), zuBoolArray(lauernd), zuArray(baue),
             geboren, gefressen, verhungert, altersschwach, verwaist, pausiert, tempo);
     }

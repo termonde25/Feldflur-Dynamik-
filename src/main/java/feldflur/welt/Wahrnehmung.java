@@ -12,6 +12,9 @@ import jadex.core.annotation.NoCopy;
  * @param jahreszeit       aktuelle Jahreszeit (Tiere spüren, ob Frühling oder Winter ist)
  * @param liegt            Junghase in der Liegephase (kann noch nicht laufen)
  * @param erwachsen        ausgewachsen? (nur Erwachsene können sich fortpflanzen)
+ * @param weiblich         Weibchen? (nur bei Hasen von Bedeutung)
+ * @param traechtig        trägt gerade Junge aus
+ * @param paarungsbereit   bin ich selbst gerade bereit zur Paarung?
  * @param grasHier         Gras in der eigenen Zelle (0..1, im Busch 0)
  * @param heckeX, heckeY   Mitte der nächsten Heckenzelle in Sichtweite (NaN = keine)
  * @param futterX, futterY beste Grasstelle in Sichtweite (NaN = keine) – nur für Hasen
@@ -26,6 +29,9 @@ public record Wahrnehmung(
     Jahreszeit jahreszeit,
     boolean liegt,
     boolean erwachsen,
+    boolean weiblich,
+    boolean traechtig,
+    boolean paarungsbereit,
     boolean inHecke,
     float grasHier,
     float heckeX, float heckeY,
@@ -36,7 +42,7 @@ public record Wahrnehmung(
     /** Wahrnehmung für ein Tier, das nicht mehr lebt (die Jahreszeit ist dann egal). */
     public static Wahrnehmung tot()
     {
-        return new Wahrnehmung(false, 0, 0, 0, Jahreszeit.FRUEHLING, false, false, false, 0,
+        return new Wahrnehmung(false, 0, 0, 0, Jahreszeit.FRUEHLING, false, false, false, false, false, false, 0,
             Float.NaN, Float.NaN, Float.NaN, Float.NaN, List.of(), List.of());
     }
 

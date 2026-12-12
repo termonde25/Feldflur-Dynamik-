@@ -203,6 +203,14 @@ public class UmweltAgent implements IUmweltDienst
         return neuerAuftrag(id);     // erfüllt im nächsten Tick
     }
 
+    public IFuture<Boolean> paaren(int id, int partnerId)
+    {
+        boolean erfolg = welt.paaren(id, partnerId);
+        if (erfolg)
+            System.out.println("Hase " + id + " hat sich mit Hase " + partnerId + " gepaart.");
+        return new Future<>(erfolg);
+    }
+
     public IFuture<Boolean> fangen(int fuchsId, int haseId)
     {
         boolean erfolg = welt.fangen(fuchsId, haseId);

@@ -26,7 +26,8 @@ import jadex.requiredservice.IRequiredServiceFeature;
  *   - in welchem Busch sich gerade ein Hase versteckt (falls er das gesehen hat)
  *
  * Verhalten:
- *   RUHEN   – satt (Energie >= SATT): zum Bau gehen und dort ausruhen, keine Jagd
+ *   RUHEN   – satt (Energie >= SATT): zum Bau gehen und ausruhen, bis die Energie
+ *             unter WIEDER_HUNGRIG fällt (Hysterese), keine Jagd
  *   SUCHEN  – kein Hase in Sicht: Revier in Etappen absuchen
  *   JAGEN   – Hase in Sicht: Fluchtweg abschneiden, dann zuschlagen
  *   LAUERN  – (nur manchmal) Hase ist in einen bekannten Busch geflüchtet:
@@ -52,8 +53,14 @@ public class FuchsAgent
     /** Suchziele halten so viel Abstand zum Kartenrand (Meter). */
     private static final float RAND = 1f;
 
-    /** Ab dieser Energie ist der Fuchs satt: Er jagt nicht, sondern ruht am Bau. */
-    private static final float SATT = 80f;
+    /** Ab dieser Energie ist der Fuchs satt: Er hört auf zu jagen und ruht am Bau. */
+    private static final float SATT = 95f;
+
+    /**
+     * Erst unter dieser Energie jagt ein ruhender Fuchs wieder (Hysterese wie beim Hasen).
+     * Bei FUCHS_HUNGER 0.1 dauert die Ruhe 95 -> 85 nur 100 Ticks = 5 s.
+     */
+    private static final float WIEDER_HUNGRIG = 85f;
 
     // ---------- Lauern ----------
 
@@ -114,6 +121,9 @@ public class FuchsAgent
     /** Wie viele Runden er noch nicht wieder lauern darf. */
     private int lauerPause = 0;
 
+    /** Ruht er gerade (satt geworden und noch nicht wieder hungrig)? */
+    private boolean ruht = false;
+
     /** Aktuelles Suchziel im Revier (NaN = noch keins). */
     private float suchZielX = Float.NaN, suchZielY = Float.NaN;
 
@@ -164,7 +174,14 @@ public class FuchsAgent
                 Sichtung hase = w.naechstes(Art.HASE);
 
                 // 2. Entscheiden + 3. Handeln
+                // Hysterese: ab SATT ruhen, erst unter WIEDER_HUNGRIG wieder jagen.
+                // Dazwischen bleibt er bei dem, was er gerade tut.
                 if (w.energie() >= SATT)
+                    ruht = true;
+                else if (w.energie() < WIEDER_HUNGRIG)
+                    ruht = false;
+
+                if (ruht)
                 {
                     // Satt: nicht jagen, sondern am Bau ausruhen (spart Hasen für später)
                     if (versteck != null)

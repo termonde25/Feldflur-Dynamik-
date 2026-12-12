@@ -50,6 +50,15 @@ class Tier
     /** Wann das Tier zuletzt Junge bekommen hat. */
     long letzterWurfTick = Long.MIN_VALUE / 2;
 
+    /** Weibchen? (nur bei Hasen wichtig) */
+    boolean weiblich = false;
+
+    /** In welchem Tick die Jungen kommen (-1 = nicht trächtig). */
+    long wurfTick = -1;
+
+    /** Wann sich das Tier zuletzt gepaart hat (Männchen brauchen danach eine Pause). */
+    long letztePaarungTick = Long.MIN_VALUE / 2;
+
     Tier(int id, Art art, float x, float y)
     {
         this.id = id;

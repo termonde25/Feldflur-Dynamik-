@@ -18,9 +18,15 @@ import jadex.requiredservice.IRequiredServiceFeature;
  * Die Schichten werden von oben nach unten geprüft. Die erste, die zuständig
  * ist, handelt – alle darunter werden unterdrückt:
  *
- *   L0 Fliehen   – Fuchs in Sicht: in den Busch, dort bleiben, oder weglaufen
- *   L1 Fressen   – hungrig: Gras fressen bzw. zur besten Grasstelle laufen
- *   L2 Streifen  – sonst: ein Stück umherlaufen (später: Partner suchen)
+ *   L0 Fliehen        – Fuchs in Sicht: in den Busch, dort bleiben, oder weglaufen
+ *   L1 Fressen        – hungrig: Gras fressen bzw. zur besten Grasstelle laufen
+ *   L2 Partner suchen – paarungsbereites Männchen: zu einem bereiten Weibchen
+ *                       laufen und sich paaren (Weibchen warten einfach ab)
+ *   L3 Streifen       – sonst: ein Stück umherlaufen
+ *
+ * Die Reihenfolge ist die Rangfolge: erst überleben, dann satt werden,
+ * dann Nachwuchs. Ein Männchen auf Brautschau lässt also sofort alles
+ * stehen, wenn ein Fuchs auftaucht.
  *
  * Davor steht noch ein Instinkt für Junghasen in der Liegephase:
  * still liegen und sich auf die Tarnung verlassen – auch wenn ein Fuchs
@@ -89,7 +95,8 @@ public class HasenAgent
                     stillLiegen(w);   // Junghase: unterdrückt alle Schichten
                 else if (!schichtFliehen(w))
                     if (!schichtFressen(w))
-                        schichtStreifen(w);
+                        if (!schichtPartnerSuchen(w))
+                            schichtStreifen(w);
 
                 exe.scheduleStep(this);
             }
@@ -164,7 +171,51 @@ public class HasenAgent
         return false;
     }
 
-    /** L2: Wenn sonst nichts zu tun ist, ein kurzes Stück herumlaufen. */
+    /**
+     * L2: Partner suchen. Nur paarungsbereite Männchen werden aktiv:
+     * nächstes bereites Weibchen in Sicht ansteuern, und wenn es nah genug ist,
+     * die Umwelt um die Paarung bitten. Ob es klappt, entscheidet die Welt.
+     *
+     * @return true, wenn diese Schicht gehandelt hat
+     */
+    private boolean schichtPartnerSuchen(Wahrnehmung w)
+    {
+        if (w.weiblich() || !w.paarungsbereit())
+            return false;   // nicht zuständig -> nächste Schicht
+
+        Sichtung partnerin = naechstesBereitesWeibchen(w);
+        if (partnerin == null)
+            return false;   // keine in Sicht -> L3 streift weiter (und findet vielleicht eine)
+
+        if (partnerin.abstand() <= Welt.PAARUNGS_RADIUS)
+        {
+            boolean geklappt = umwelt.paaren(id, partnerin.id()).get();
+            if (!geklappt)
+                umwelt.bewegeZu(id, w.x(), w.y()).get();   // einen Tick warten, dann neu schauen
+        }
+        else
+        {
+            // Ein kurzes Stück auf sie zu (sie bewegt sich ja auch)
+            float dx = partnerin.x() - w.x();
+            float dy = partnerin.y() - w.y();
+            float schritt = Math.min(STREIF_SCHRITT, partnerin.abstand()) / partnerin.abstand();
+            umwelt.bewegeZu(id, w.x() + dx * schritt, w.y() + dy * schritt).get();
+        }
+        return true;
+    }
+
+    /** Das nächste paarungsbereite Weibchen in Sicht, oder null. */
+    private Sichtung naechstesBereitesWeibchen(Wahrnehmung w)
+    {
+        Sichtung beste = null;
+        for (Sichtung s : w.sichtungen())
+            if (s.art() == Art.HASE && s.weiblich() && s.paarungsbereit()
+                && (beste == null || s.abstand() < beste.abstand()))
+                beste = s;
+        return beste;
+    }
+
+    /** L3: Wenn sonst nichts zu tun ist, ein kurzes Stück herumlaufen. */
     private void schichtStreifen(Wahrnehmung w)
     {
         double winkel = zufall.nextDouble() * 2 * Math.PI;

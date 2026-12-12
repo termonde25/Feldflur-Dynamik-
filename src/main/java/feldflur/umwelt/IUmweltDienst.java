@@ -43,4 +43,11 @@ public interface IUmweltDienst
      * false, wenn das nicht geht (im Busch, kein Gras, kein Hase).
      */
     public IFuture<Boolean> fressen(int id);
+
+    /**
+     * Hase versucht, sich mit einem anderen Hasen zu paaren.
+     * Die Umwelt prüft: Männchen + Weibchen, beide paarungsbereit, nah genug.
+     * true = geklappt, das Weibchen ist jetzt trächtig.
+     */
+    public IFuture<Boolean> paaren(int id, int partnerId);
 }

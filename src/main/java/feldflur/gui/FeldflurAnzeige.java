@@ -125,20 +125,23 @@ public class FeldflurAnzeige extends ApplicationAdapter
     private void zeichneFeld(Schnappschuss s)
     {
         Jahreszeit jahreszeit = Kalender.jahreszeit(s.tick());
+        float monat = Kalender.monat(s.tick());
+        float schnee = schneeDecke(monat);
 
         kamera.update();
         stift.setProjectionMatrix(kamera.combined);
         stift.begin(ShapeRenderer.ShapeType.Filled);
 
-        // Raster: Hecke dunkelgrün, sonst Gras (Menge + Jahreszeit bestimmen die Farbe)
+        // Raster: Büsche und Gras, Farbe je nach Grasmenge, Jahreszeit und Schnee
         for (int sx = 0; sx < Welt.SPALTEN; sx++)
         {
             for (int sy = 0; sy < Welt.ZEILEN; sy++)
             {
+                float rauschen = rauschen(sx, sy);
                 if (s.hecke()[sx][sy])
-                    stift.setColor(0.05f, 0.25f, 0.08f, 1);
+                    setzeBuschFarbe(jahreszeit, monat, schnee, rauschen);
                 else
-                    setzeGrasFarbe(s.vegetation()[sx][sy], jahreszeit);
+                    setzeGrasFarbe(s.vegetation()[sx][sy], jahreszeit, monat, schnee, rauschen);
                 stift.rect(sx * Welt.ZELLE, sy * Welt.ZELLE, Welt.ZELLE, Welt.ZELLE);
             }
         }
@@ -151,10 +154,13 @@ public class FeldflurAnzeige extends ApplicationAdapter
 
         // Hasen: braun auf dem Feld, hell sandfarben wenn im Busch versteckt.
         // Größe: Erwachsene groß, Jungtiere kleiner, liegende Junghasen winzig und graubraun.
+        // Weibchen tragen einen kleinen weißen Punkt, trächtige Weibchen einen großen.
         float[] h = s.hasenXY();
         boolean[] versteckt = s.hasenVersteckt();
         boolean[] jung = s.hasenJung();
         boolean[] liegt = s.hasenLiegt();
+        boolean[] weiblich = s.hasenWeiblich();
+        boolean[] traechtig = s.hasenTraechtig();
         for (int i = 0; i < versteckt.length; i++)
         {
             float radius = 0.8f;
@@ -173,6 +179,13 @@ public class FeldflurAnzeige extends ApplicationAdapter
                     radius = 0.55f;
             }
             stift.circle(h[i * 2], h[i * 2 + 1], radius, 12);
+
+            // Geschlecht als Punkt in der Mitte (liegende Junghasen ohne – die sind getarnt)
+            if (weiblich[i] && !liegt[i])
+            {
+                stift.setColor(1f, 1f, 1f, 1);   // weiß
+                stift.circle(h[i * 2], h[i * 2 + 1], traechtig[i] ? 0.45f : 0.2f, 10);
+            }
         }
 
         // Füchse: rot; auf der Lauer dunkelrot und kleiner (geduckt)
@@ -196,11 +209,41 @@ public class FeldflurAnzeige extends ApplicationAdapter
     }
 
     /**
-     * Grasfarbe: Grundfarbe von braun (wenig Gras) bis grün (viel Gras),
-     * dann je nach Jahreszeit leicht eingefärbt:
-     * Frühling frisch, Sommer etwas gelblicher, Herbst bräunlich, Winter fahl.
+     * Wie dick liegt der Schnee? 0 = kein Schnee, 1 = geschlossene Decke.
+     * Dezember: es schneit ein, Januar: volle Decke, Februar: Tauwetter.
+     * (Nur Optik – die Spielregel "Gras unter Schnee" steht in der Welt.)
      */
-    private void setzeGrasFarbe(float gras, Jahreszeit jahreszeit)
+    private static float schneeDecke(float monat)
+    {
+        if (monat >= 11f)
+            return 0.5f + 0.5f * (monat - 11f);    // Dezember: 0.5 -> 1
+        if (monat < 1f)
+            return 1f;                             // Januar
+        if (monat < 2f)
+            return 1f - 0.6f * (monat - 1f);       // Februar: 1 -> 0.4
+        return 0f;
+    }
+
+    /**
+     * Fester Zufallswert 0..1 pro Zelle, damit Flächen nicht wie eine Farbe aussehen.
+     * Immer derselbe Wert für dieselbe Zelle -> nichts flackert.
+     */
+    private static float rauschen(int sx, int sy)
+    {
+        int h = sx * 73856093 ^ sy * 19349663;
+        h ^= h >>> 13;
+        h *= 0x5bd1e995;
+        h ^= h >>> 15;
+        return (h & 0xffff) / 65535f;
+    }
+
+    /**
+     * Grasfarbe: Grundfarbe von braun (wenig Gras) bis grün (viel Gras),
+     * dann je nach Jahreszeit eingefärbt:
+     * Frühling frisch, Sommer etwas gelblicher, Herbst ocker bis rostbraun
+     * (wird von September bis November kräftiger), Winter unter Schnee.
+     */
+    private void setzeGrasFarbe(float gras, Jahreszeit jahreszeit, float monat, float schnee, float rauschen)
     {
         float r = 0.55f - 0.35f * gras;
         float g = 0.45f + 0.15f * gras;
@@ -211,16 +254,82 @@ public class FeldflurAnzeige extends ApplicationAdapter
         switch (jahreszeit)
         {
             case SOMMER -> { tr = 0.55f; tg = 0.55f; tb = 0.20f; anteil = 0.15f; }
-            case HERBST -> { tr = 0.60f; tg = 0.45f; tb = 0.20f; anteil = 0.35f; }
-            case WINTER -> { tr = 0.62f; tg = 0.62f; tb = 0.56f; anteil = 0.45f; }
+            case HERBST ->
+            {
+                // von goldgelb (September) zu rostbraun (November), Zellen leicht verschieden
+                float spaet = (monat - 8f) / 3f;
+                tr = 0.78f - 0.10f * spaet + 0.06f * rauschen;
+                tg = 0.58f - 0.22f * spaet;
+                tb = 0.18f;
+                anteil = 0.45f + 0.25f * spaet;
+            }
+            case WINTER -> { tr = 0.45f; tg = 0.40f; tb = 0.30f; anteil = 0.5f; }   // welkes Gras unter dem Schnee
             default     -> { tr = r;     tg = g;     tb = b;     anteil = 0f;    }   // Frühling
         }
+        r += (tr - r) * anteil;
+        g += (tg - g) * anteil;
+        b += (tb - b) * anteil;
 
-        stift.setColor(
-            r + (tr - r) * anteil,
-            g + (tg - g) * anteil,
-            b + (tb - b) * anteil,
-            1);
+        if (schnee > 0)
+        {
+            // Schneeweiß mit leichtem Blaustich. Wo Hasen das Gras abgefressen haben,
+            // haben sie den Schnee weggescharrt -> dort scheint der Boden durch.
+            float weiss = 0.88f + 0.08f * rauschen;
+            float deckung = schnee * (0.55f + 0.45f * gras);
+            r += (weiss - r) * deckung;
+            g += (weiss + 0.02f - g) * deckung;
+            b += (Math.min(1f, weiss + 0.06f) - b) * deckung;
+        }
+
+        stift.setColor(r, g, b, 1);
+    }
+
+    /**
+     * Buschfarbe je nach Jahreszeit:
+     * Frühling/Sommer dunkelgrün, Herbst bunt (rot, orange, gold – jede Zelle etwas
+     * anders, gegen Ende brauner), Winter kahl graubraun mit Schnee auf den Zweigen.
+     */
+    private void setzeBuschFarbe(Jahreszeit jahreszeit, float monat, float schnee, float rauschen)
+    {
+        float r, g, b;
+        switch (jahreszeit)
+        {
+            case HERBST ->
+            {
+                // Laubfarbe pro Zelle: rot, orange oder gold
+                if (rauschen < 0.33f)      { r = 0.70f; g = 0.15f; b = 0.08f; }   // rot
+                else if (rauschen < 0.66f) { r = 0.85f; g = 0.42f; b = 0.10f; }   // orange
+                else                       { r = 0.80f; g = 0.62f; b = 0.12f; }   // gold
+                // September noch mit etwas Grün, November schon welk-braun
+                float spaet = (monat - 8f) / 3f;
+                float gruen = Math.max(0f, 0.4f - spaet);
+                r += (0.10f - r) * gruen;
+                g += (0.30f - g) * gruen;
+                b += (0.08f - b) * gruen;
+                float welk = Math.max(0f, spaet - 0.6f);
+                r += (0.40f - r) * welk;
+                g += (0.25f - g) * welk;
+                b += (0.12f - b) * welk;
+            }
+            case WINTER ->
+            {
+                // kahle Zweige, darauf etwas Schnee
+                r = 0.30f + 0.05f * rauschen;
+                g = 0.25f + 0.04f * rauschen;
+                b = 0.22f;
+                float decke = 0.35f * schnee;
+                r += (0.92f - r) * decke;
+                g += (0.94f - g) * decke;
+                b += (0.97f - b) * decke;
+            }
+            default ->
+            {
+                r = 0.05f;
+                g = 0.25f + 0.04f * rauschen;
+                b = 0.08f;
+            }
+        }
+        stift.setColor(r, g, b, 1);
     }
 
     /** Statusleiste unter dem Feld (zwei Zeilen) – in Pixeln. */
@@ -234,11 +343,11 @@ public class FeldflurAnzeige extends ApplicationAdapter
 
         // Zeile 1 links: Datum und Bestand
         String oben = String.format(
-            "Jahr %d  %s (%s)      Hasen %d (davon %d jung)    Fuechse %d",
+            "Jahr %d  %s (%s)      Hasen %d (davon %d jung, %d traechtig)    Fuechse %d",
             Kalender.jahr(s.tick()),
             Kalender.monatsName(s.tick()),
             Kalender.jahreszeit(s.tick()).anzeige,
-            hasen, jungeHasen,
+            hasen, jungeHasen, s.traechtig(),
             s.fuchsXY().length / 2);
 
         // Zeile 2 links: Geburten und Todesursachen
@@ -250,6 +359,12 @@ public class FeldflurAnzeige extends ApplicationAdapter
         String zustand = s.pausiert() ? "PAUSE" : "x" + s.tempo();
         String rechts = zustand + "    Leertaste: Pause   1/2/3: Tempo";
         textMass.setText(schrift, rechts);
+        float rechtsBreite = textMass.width;
+
+        // Zeile 2 rechts: Legende für die Hasen-Markierung
+        String legende = "weisser Punkt: Weibchen (gross = traechtig)";
+        textMass.setText(schrift, legende);
+        float legendeBreite = textMass.width;
 
         // y = Oberkante des Textes; zwei Zeilen gleichmäßig verteilt
         float zeilenAbstand = LEISTE_HOEHE / 2f;
@@ -261,7 +376,8 @@ public class FeldflurAnzeige extends ApplicationAdapter
         textStift.begin();
         schrift.draw(textStift, oben, 12, yOben);
         schrift.draw(textStift, unten, 12, yUnten);
-        schrift.draw(textStift, rechts, breite - textMass.width - 12, yOben);
+        schrift.draw(textStift, rechts, breite - rechtsBreite - 12, yOben);
+        schrift.draw(textStift, legende, breite - legendeBreite - 12, yUnten);
         textStift.end();
     }
 
