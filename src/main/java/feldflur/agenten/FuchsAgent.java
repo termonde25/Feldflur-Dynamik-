@@ -11,40 +11,66 @@ import feldflur.welt.Punkt;
 import feldflur.welt.Sichtung;
 import feldflur.welt.Wahrnehmung;
 import feldflur.welt.Welt;
+import jadex.bdi.IBDIAgentFeature;
+import jadex.bdi.IPlan;
+import jadex.bdi.PlanFailureException;
+import jadex.bdi.annotation.BDIAgent;
+import jadex.bdi.annotation.Belief;
+import jadex.bdi.annotation.Deliberation;
+import jadex.bdi.annotation.ExcludeMode;
+import jadex.bdi.annotation.Goal;
+import jadex.bdi.annotation.GoalCreationCondition;
+import jadex.bdi.annotation.GoalTargetCondition;
+import jadex.bdi.annotation.Plan;
+import jadex.bdi.annotation.Trigger;
 import jadex.core.IComponent;
-import jadex.execution.IExecutionFeature;
+import jadex.injection.Val;
+import jadex.injection.annotation.Inject;
 import jadex.injection.annotation.OnStart;
 import jadex.requiredservice.IRequiredServiceFeature;
 
 /**
- * Fuchs mit Bau, Revier, Gedächtnis und zwei Jagdstrategien.
+ * Fuchs als BDI-Agent (Belief – Desire – Intention, Aufgabenblatt 5).
  *
- * Wissen (Beliefs):
- *   - wo sein Bau ist
- *   - welche Büsche es in seinem Revier gibt (lernt er beim Herumlaufen)
- *   - wo er zuletzt einen Hasen gesehen hat
- *   - in welchem Busch sich gerade ein Hase versteckt (falls er das gesehen hat)
+ * BELIEFS (was der Fuchs über die Welt glaubt; @Belief-Felder werden von Jadex
+ * beobachtet – ändern sie sich, prüft Jadex die Ziel-Bedingungen neu):
+ *   phase        – Welpe, erwachsen oder Abwanderer
+ *   haseInSicht  – sieht er gerade einen Hasen?
+ *   versteck     – Busch, in dem er einen Hasen vermutet und vor dem er lauern will
+ * Dazu weiteres Wissen als normale Felder: Bau, bekannte Büsche im Revier,
+ * letzte Hasen-Sichtung, Lauerplatz.
  *
- * Verhalten:
- * Ein Fuchs ruht nie: Er jagt immer, auch satt. Dass er die Hasen nicht
- * ausrottet, liegt an der Welt – die meisten Angriffe scheitern (Fangquote).
- *   SUCHEN  – kein Hase in Sicht: Revier in Etappen absuchen
- *   JAGEN   – Hase in Sicht: Fluchtweg abschneiden, dann zuschlagen
- *   LAUERN  – (nur manchmal) Hase ist in einen bekannten Busch geflüchtet:
- *             mit Abstand vor dem Busch ducken und warten. Kommt der Hase raus,
- *             anspringen, sobald der Fuchs ihn erwischt ODER ihm den Weg zur
- *             Deckung abschneiden kann. Ohne Hasen in Sicht nach 7 s aufgeben,
- *             mit Hasen in Sicht bis zu 15 s warten. Danach eine Lauer-Pause.
+ * GOALS (was er will) und PLANS (wie er es erreicht):
+ *   SattWerden     – Hauptziel, immer da (ein Fuchs ruht nie).
+ *                    Plan: revierAbsuchen
+ *   HaseJagen      – entsteht, sobald ein Hase in Sicht ist; erreicht, wenn keiner
+ *                    mehr zu sehen ist (gefangen oder entwischt).
+ *                    Pläne: ausDerLauer (nur auf dem Lauerplatz), hetzjagd.
+ *                    Gibt ausDerLauer auf, scheitert der Plan -> Jadex nimmt
+ *                    automatisch den Ersatzplan hetzjagd ("Plan B").
+ *   HaseAuflauern  – entsteht, wenn ein Hase in einem bekannten Busch verschwand
+ *                    (und der Fuchs sich die Lauer zutraut). Plan: lauern
+ *   AmBauBleiben   – solange er Welpe ist. Plan: tollen
+ *   Abwandern      – kein Bauplatz frei. Plan: zumRand
  *
- * Nachwuchs (Stufe 5):
- *   WELPE    – bleibt am Bau der Mutter, sitzt meist still und tollt ab und zu
- *              ein kleines Stück herum (höchstens WELPEN_RADIUS vom Bau)
- *   UMZIEHEN – ab September gibt die Welt dem Jungfuchs einen neuen Bau:
- *              er vergisst sein altes Revier (Belief-Revision) und läuft hin
- *   ABWANDERN – kein Bauplatz frei: direkt zum Kartenrand und weg
+ * DELIBERATION (welches Ziel Vorrang hat): Ein Ziel kann andere unterdrücken
+ * ("inhibits"). Welpe/Abwandern unterdrücken alles Jagen, HaseJagen unterdrückt
+ * Lauern und Suchen, HaseAuflauern unterdrückt Suchen. Unterdrückte Ziele
+ * bleiben bestehen und laufen weiter, sobald das stärkere Ziel erledigt ist.
  *
- * Später (Phase 3) wird daraus ein BDI-Agent mit Ziel "SattWerden".
+ * INTENTION: der Plan, der gerade läuft. Jeder Plan arbeitet in Runden:
+ * wahrnehmen (Beliefs aktualisieren) -> eine Handlung bei der Umwelt -> warten,
+ * bis die Umwelt sie im Tick erledigt hat. Ändern sich beim Wahrnehmen die
+ * Beliefs so, dass das Ziel erreicht oder unterdrückt ist, bricht Jadex den Plan
+ * ab und startet den passenden anderen.
+ *
+ * Hinweis Jadex 5.0-beta16: Ziele, die per Drop-Bedingung verworfen werden,
+ * geben unterdrückte Ziele nicht wieder frei (Fehler in der Beta). Darum enden
+ * hier alle Ziele über eine Ziel-Bedingung (@GoalTargetCondition).
+ * Beliefs, die eine Erzeugungsbedingung auslösen, haben verschiedene Typen
+ * (Phase, Boolean, Punkt), weil Jadex den Parameter über den Typ zuordnet.
  */
+@BDIAgent
 public class FuchsAgent
 {
     /** Schalter zum Vergleichen der Strategien. */
@@ -113,15 +139,34 @@ public class FuchsAgent
     private IUmweltDienst umwelt;
     private int id;
 
-    // ---------- Wissen (Beliefs) ----------
+    @Inject
+    private IComponent agent;
+
+    // ---------- Beliefs (von Jadex beobachtet) ----------
+
+    /** Lebensabschnitt des Fuchses. */
+    public enum Phase { WELPE, ERWACHSEN, ABWANDERER }
+
+    @Belief
+    private Val<Phase> phase = new Val<>(null);
+
+    @Belief
+    private Val<Boolean> haseInSicht = new Val<>(false);
+
+    /** Busch, vor dem er lauert (null = lauert gerade nicht). */
+    @Belief
+    private Val<Punkt> versteck = new Val<>(null);
+
+    // ---------- Weiteres Wissen ----------
     private float bauX, bauY;
     private final Set<Punkt> bekannteBuesche = new LinkedHashSet<>();
+
+    /** Der nächste Hase aus der letzten Wahrnehmung (null = keiner in Sicht). */
+    private Sichtung hase = null;
 
     /** Wo er in der letzten Runde einen Hasen gesehen hat (NaN = keinen). */
     private float letzterHaseX = Float.NaN, letzterHaseY = Float.NaN;
 
-    /** Busch, vor dem er lauert (null = lauert gerade nicht). */
-    private Punkt versteck = null;
     private float lauerX, lauerY;
     private int lauerTicks;
 
@@ -138,7 +183,7 @@ public class FuchsAgent
     }
 
     /**
-     * Neugeborener Fuchs (ab Stufe 5): Die Welt hat seinen Körper schon angelegt,
+     * Neugeborener Fuchs: Die Welt hat seinen Körper schon angelegt,
      * der UmweltAgent startet nur noch das "Gehirn" mit der fertigen ID.
      */
     public FuchsAgent(int id)
@@ -146,105 +191,295 @@ public class FuchsAgent
         this.id = id;
     }
 
+    // ------------------------------------------------------------------
+    // Ziele (Goals)
+    // ------------------------------------------------------------------
+
+    /** Hauptziel: satt werden. Wird nie erreicht – der Fuchs jagt immer. */
+    @Goal(excludemode = ExcludeMode.Never)
+    public class SattWerden
+    {
+    }
+
+    /**
+     * Ein Hase ist in Sicht: ihn fangen. Erreicht, wenn keiner mehr zu sehen ist.
+     * WhenFailed: Ein gescheiterter Plan wird für dieses Ziel nicht noch einmal
+     * gewählt -> Jadex nimmt den nächsten (ausDerLauer zuerst, sonst hetzjagd).
+     */
+    @Goal(excludemode = ExcludeMode.WhenFailed,
+          deliberation = @Deliberation(inhibits = { SattWerden.class, HaseAuflauern.class }))
+    public class HaseJagen
+    {
+        @GoalCreationCondition(factchanged = "haseInSicht")
+        public static boolean neu(Boolean inSicht)
+        {
+            return inSicht;
+        }
+
+        @GoalTargetCondition
+        public boolean keinHaseMehr()
+        {
+            return !haseInSicht.get();
+        }
+    }
+
+    /** Ein Hase ist im Busch verschwunden: davor lauern. Erreicht, wenn das Lauern vorbei ist. */
+    @Goal(excludemode = ExcludeMode.Never,
+          deliberation = @Deliberation(inhibits = { SattWerden.class }))
+    public class HaseAuflauern
+    {
+        @GoalCreationCondition(factchanged = "versteck")
+        public static boolean neu(Punkt busch)
+        {
+            return busch != null;
+        }
+
+        @GoalTargetCondition
+        public boolean vorbei()
+        {
+            return versteck.get() == null;
+        }
+    }
+
+    /** Welpe: beim Bau bleiben. Erreicht, sobald er kein Welpe mehr ist. */
+    @Goal(excludemode = ExcludeMode.Never,
+          deliberation = @Deliberation(inhibits = { SattWerden.class, HaseJagen.class, HaseAuflauern.class }))
+    public class AmBauBleiben
+    {
+        @GoalCreationCondition(factchanged = "phase")
+        public static boolean neu(Phase p)
+        {
+            return p == Phase.WELPE;
+        }
+
+        @GoalTargetCondition
+        public boolean erwachsen()
+        {
+            return phase.get() != Phase.WELPE;
+        }
+    }
+
+    /** Kein Bauplatz frei: die Karte verlassen. Endet mit dem Tod des Agenten am Rand. */
+    @Goal(excludemode = ExcludeMode.Never,
+          deliberation = @Deliberation(inhibits = { SattWerden.class, HaseJagen.class, HaseAuflauern.class }))
+    public class Abwandern
+    {
+        @GoalCreationCondition(factchanged = "phase")
+        public static boolean neu(Phase p)
+        {
+            return p == Phase.ABWANDERER;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Start
+    // ------------------------------------------------------------------
+
     @OnStart
-    protected void start(IComponent agent)
+    protected void start()
     {
         umwelt = agent.getFeature(IRequiredServiceFeature.class).getLocalService(IUmweltDienst.class);
         if (id == NEU)
             id = umwelt.anmelden(Art.FUCHS).get();
 
-        // Wo sein Bau ist, sagt ihm die Welt (Welpen wohnen im Bau der Mutter)
+        // Erste Wahrnehmung: Wo ist mein Bau, bin ich Welpe? (Welpen wohnen im Bau der Mutter)
         Wahrnehmung erste = umwelt.wasIstInMeinerNaehe(id).get();
         bauX = erste.bauX();
         bauY = erste.bauY();
         System.out.printf("Fuchs %d %s bei (%.0f | %.0f)%n", id,
             erste.welpe() ? "ist ein Welpe im Bau" : "hat seinen Bau", bauX, bauY);
+        aktualisiereWissen(erste);   // setzt u. a. phase -> ggf. Ziel AmBauBleiben
 
-        IExecutionFeature exe = agent.getFeature(IExecutionFeature.class);
-        exe.scheduleStep(new Runnable()
+        // Das Hauptziel ist immer da
+        agent.getFeature(IBDIAgentFeature.class).dispatchTopLevelGoal(new SattWerden());
+    }
+
+    // ------------------------------------------------------------------
+    // Pläne (Plans)
+    // ------------------------------------------------------------------
+
+    /** SattWerden: Revier in Etappen absuchen (außerhalb des Reviers erst zum Bau). */
+    @Plan(trigger = @Trigger(goals = SattWerden.class))
+    protected void revierAbsuchen(IPlan plan)
+    {
+        while (true)
         {
-            public void run()
+            Wahrnehmung w = nimmWahr(plan);
+            if (w == null)
+                return;
+            suchSchritt(w);
+        }
+    }
+
+    /**
+     * HaseJagen, Plan A: Der Fuchs liegt schon auf dem Lauerplatz. Geduckt bleiben,
+     * bis sich ein Angriff lohnt, dann anspringen und weiterjagen.
+     * Dauert es zu lange, gibt er auf -> Plan scheitert -> Jadex wählt hetzjagd.
+     */
+    @Plan(trigger = @Trigger(goals = HaseJagen.class))
+    protected void ausDerLauer(IPlan plan)
+    {
+        Wahrnehmung w = nimmWahr(plan);
+        if (w == null)
+            return;
+        if (!aufDerLauer(w))
+            throw new PlanFailureException();   // nicht zuständig -> anderer Plan
+
+        while (true)
+        {
+            if (hase != null && lohntAngriff(w, hase, true))
             {
-                if (lauerPause > 0)
-                    lauerPause--;
-
-                // 1. Wahrnehmen + Wissen aktualisieren
-                Wahrnehmung w = umwelt.wasIstInMeinerNaehe(id).get();
-                if (!w.lebendig())
+                // Gelegenheit: aus der Lauer anspringen (mit kurzem Sprint), dann normal weiter
+                beendeLauern("springt aus dem Hinterhalt!");
+                ansprung(w, hase);
+                while (true)
                 {
-                    agent.terminate();   // verhungert oder altersschwach -> Agent beendet sich
-                    return;
+                    w = nimmWahr(plan);
+                    if (w == null)
+                        return;
+                    jagdSchritt(w);
                 }
-                pruefeBau(w);
-                lerneBuesche(w);
-                Sichtung hase = w.naechstes(Art.HASE);
-
-                // Welpen und Abwanderer: eigenes, einfaches Verhalten statt Jagd
-                if (w.abwandern())
-                {
-                    zumRand(w);
-                    exe.scheduleStep(this);
-                    return;
-                }
-                if (w.welpe())
-                {
-                    tollen(w);
-                    exe.scheduleStep(this);
-                    return;
-                }
-
-                // 2. Entscheiden + 3. Handeln (ein Fuchs jagt immer – kein Ruhen)
-                if (hase != null)
-                {
-                    letzterHaseX = hase.x();
-                    letzterHaseY = hase.y();
-                    suchZielX = Float.NaN;
-
-                    boolean aufDerLauer = versteck != null && amLauerplatz(w);
-
-                    if (aufDerLauer && lohntAngriff(w, hase, true))
-                    {
-                        // Gelegenheit: aus der Lauer anspringen (mit kurzem Sprint)
-                        beendeLauern("springt aus dem Hinterhalt!");
-                        ansprung(w, hase);
-                    }
-                    else if (aufDerLauer && lauerTicks < LAUER_MAX_MIT_HASE)
-                    {
-                        // Beute im Blick, aber noch keine Chance: geduckt bleiben und geduldig sein
-                        lauerTicks++;
-                        umwelt.lauern(id).get();
-                    }
-                    else
-                    {
-                        // Normale Jagd (Lauern ggf. abbrechen)
-                        if (versteck != null)
-                            beendeLauern(aufDerLauer
-                                ? "hat lange genug gelauert und gibt auf"
-                                : "bricht das Lauern ab und jagt");
-                        jagen(w, hase);
-                    }
-                }
-                else
-                {
-                    // Kein Hase zu sehen. Ist gerade einer in einem Busch verschwunden?
-                    if (versteck == null && STRATEGIE_LAUERN && lauerPause == 0)
-                    {
-                        Punkt busch = erkenneVersteck();
-                        if (busch != null && zufall.nextFloat() < LAUER_WAHRSCHEINLICHKEIT)
-                            beginneLauern(w, busch);
-                    }
-                    letzterHaseX = Float.NaN;   // Sichtung ist verarbeitet
-                    letzterHaseY = Float.NaN;
-
-                    if (versteck != null)
-                        lauern(w);
-                    else
-                        revierAbsuchen(w);
-                }
-
-                exe.scheduleStep(this);
             }
-        });
+            if (lauerTicks >= LAUER_MAX_MIT_HASE)
+            {
+                beendeLauern("hat lange genug gelauert und gibt auf");
+                throw new PlanFailureException();   // Plan gescheitert -> Ersatzplan hetzjagd
+            }
+
+            // Beute im Blick, aber noch keine Chance: geduckt bleiben und geduldig sein
+            lauerTicks++;
+            umwelt.lauern(id).get();
+            w = nimmWahr(plan);
+            if (w == null)
+                return;
+        }
+    }
+
+    /** HaseJagen, Plan B: Hetzjagd mit Abschneiden des Fluchtwegs. Scheitert nie. */
+    @Plan(trigger = @Trigger(goals = HaseJagen.class))
+    protected void hetzjagd(IPlan plan)
+    {
+        Wahrnehmung w = nimmWahr(plan);
+        if (w == null)
+            return;
+
+        if (versteck.get() != null)
+            beendeLauern("bricht das Lauern ab und jagt");
+
+        while (true)
+        {
+            jagdSchritt(w);
+            w = nimmWahr(plan);
+            if (w == null)
+                return;
+        }
+    }
+
+    /** HaseAuflauern: zum Lauerplatz, dort geduckt warten; ohne Hasen nach 7 s aufgeben. */
+    @Plan(trigger = @Trigger(goals = HaseAuflauern.class))
+    protected void lauern(IPlan plan)
+    {
+        while (true)
+        {
+            Wahrnehmung w = nimmWahr(plan);
+            if (w == null)
+                return;
+
+            if (!amLauerplatz(w))
+                umwelt.bewegeZu(id, lauerX, lauerY).get();   // hinlaufen (noch nicht geduckt)
+            else if (lauerTicks >= LAUER_MAX_OHNE_HASE)
+                beendeLauern("hat lange genug gelauert und gibt auf");   // -> Ziel erreicht, Plan endet
+            else
+            {
+                lauerTicks++;
+                umwelt.lauern(id).get();   // ducken und einen Tick warten
+            }
+        }
+    }
+
+    /** AmBauBleiben: meistens still sitzen, ab und zu ein Stück tollen. */
+    @Plan(trigger = @Trigger(goals = AmBauBleiben.class))
+    protected void tollen(IPlan plan)
+    {
+        while (true)
+        {
+            Wahrnehmung w = nimmWahr(plan);
+            if (w == null)
+                return;
+            tollSchritt(w);
+        }
+    }
+
+    /** Abwandern: direkt zum Rand, dort entfernt die Welt ihn ("abgewandert"). */
+    @Plan(trigger = @Trigger(goals = Abwandern.class))
+    protected void zumRand(IPlan plan)
+    {
+        while (true)
+        {
+            Wahrnehmung w = nimmWahr(plan);
+            if (w == null)
+                return;
+            umwelt.bewegeZu(id, bauX, bauY).get();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Wahrnehmen
+    // ------------------------------------------------------------------
+
+    /**
+     * Wahrnehmen und alle Beliefs aktualisieren. "Atomar": Jadex darf den Plan
+     * erst abbrechen, wenn ALLE Beliefs neu gesetzt sind (sonst wäre das Wissen
+     * halb alt, halb neu). Bricht Jadex ab, kommt diese Methode nicht zurück.
+     *
+     * @return die Wahrnehmung, oder null, wenn der Fuchs tot ist (Agent beendet sich)
+     */
+    private Wahrnehmung nimmWahr(IPlan plan)
+    {
+        Wahrnehmung w = umwelt.wasIstInMeinerNaehe(id).get();
+        if (!w.lebendig())
+        {
+            agent.terminate();   // verhungert, altersschwach, gefressen? -> Agent beendet sich
+            return null;
+        }
+        plan.startAtomic();
+        aktualisiereWissen(w);
+        plan.endAtomic();   // hier bricht Jadex ggf. ab (Ziel erreicht / unterdrückt)
+        return w;
+    }
+
+    /** Belief-Revision: Wissen an die neue Wahrnehmung anpassen. */
+    private void aktualisiereWissen(Wahrnehmung w)
+    {
+        if (lauerPause > 0)
+            lauerPause--;
+
+        pruefeBau(w);
+        lerneBuesche(w);
+
+        phase.set(w.abwandern() ? Phase.ABWANDERER : w.welpe() ? Phase.WELPE : Phase.ERWACHSEN);
+
+        hase = w.naechstes(Art.HASE);
+        if (hase != null)
+        {
+            letzterHaseX = hase.x();
+            letzterHaseY = hase.y();
+            suchZielX = Float.NaN;
+        }
+        else
+        {
+            // Kein Hase zu sehen. Ist gerade einer in einem bekannten Busch verschwunden?
+            // Dann (manchmal) auf die Lauer legen -> Belief versteck -> Ziel HaseAuflauern
+            if (versteck.get() == null && STRATEGIE_LAUERN && lauerPause == 0 && phase.get() == Phase.ERWACHSEN)
+            {
+                Punkt busch = erkenneVersteck();
+                if (busch != null && zufall.nextFloat() < LAUER_WAHRSCHEINLICHKEIT)
+                    beginneLauern(w, busch);
+            }
+            letzterHaseX = Float.NaN;   // Sichtung ist verarbeitet
+            letzterHaseY = Float.NaN;
+        }
+        haseInSicht.set(hase != null);
     }
 
     // ------------------------------------------------------------------
@@ -297,7 +532,17 @@ public class FuchsAgent
     // Handlungen
     // ------------------------------------------------------------------
 
-    /** JAGEN: zuschlagen, wenn nah genug, sonst (strategisch) hinterher. */
+    /** Ein Jagdschritt: zuschlagen, wenn nah genug, sonst (strategisch) hinterher. */
+    private void jagdSchritt(Wahrnehmung w)
+    {
+        if (hase == null)
+        {
+            umwelt.bewegeZu(id, w.x(), w.y()).get();   // (kommt praktisch nicht vor) kurz stehen
+            return;
+        }
+        jagen(w, hase);
+    }
+
     private void jagen(Wahrnehmung w, Sichtung hase)
     {
         if (hase.abstand() <= Welt.FANG_RADIUS)
@@ -337,40 +582,20 @@ public class FuchsAgent
         lauerX = klemme(busch.x() + dx / d * LAUER_ABSTAND, RAND, Welt.SPALTEN * Welt.ZELLE - RAND);
         lauerY = klemme(busch.y() + dy / d * LAUER_ABSTAND, RAND, Welt.ZEILEN * Welt.ZELLE - RAND);
         lauerTicks = 0;
-        versteck = busch;
         System.out.printf("Fuchs %d hat gesehen, wie ein Hase im Busch verschwand – er legt sich auf die Lauer%n", id);
+        versteck.set(busch);   // Belief -> Jadex legt das Ziel HaseAuflauern an
     }
 
     /** Lauern beenden und eine Pause einlegen (damit er nicht vor dem Busch "festklebt"). */
     private void beendeLauern(String grund)
     {
         System.out.printf("Fuchs %d %s%n", id, grund);
-        versteck = null;
         lauerPause = LAUER_PAUSE_RUNDEN;
+        versteck.set(null);    // Belief -> Ziel HaseAuflauern ist erreicht
     }
 
-    /** LAUERN ohne Hasen in Sicht: erst zum Lauerplatz, dort geduckt warten, nach 7 s aufgeben. */
-    private void lauern(Wahrnehmung w)
-    {
-        if (!amLauerplatz(w))
-        {
-            umwelt.bewegeZu(id, lauerX, lauerY).get();   // hinlaufen (noch nicht geduckt)
-            return;
-        }
-
-        if (lauerTicks >= LAUER_MAX_OHNE_HASE)
-        {
-            beendeLauern("hat lange genug gelauert und gibt auf");
-            revierAbsuchen(w);
-            return;
-        }
-
-        lauerTicks++;
-        umwelt.lauern(id).get();   // ducken und einen Tick warten
-    }
-
-    /** SUCHEN: in Etappen zu einem Suchziel im Revier. */
-    private void revierAbsuchen(Wahrnehmung w)
+    /** Ein Suchschritt: eine Etappe zu einem Suchziel im Revier. */
+    private void suchSchritt(Wahrnehmung w)
     {
         if (Math.hypot(bauX - w.x(), bauY - w.y()) > Welt.REVIER_RADIUS)
         {
@@ -384,10 +609,10 @@ public class FuchsAgent
     }
 
     /**
-     * WELPE: meistens still am Bau sitzen, ab und zu ein kleines Stück tollen.
-     * Hat er sich zu weit entfernt, zurück zum Bau.
+     * Ein Welpen-Schritt: meistens still am Bau sitzen, ab und zu ein kleines Stück
+     * tollen. Hat er sich zu weit entfernt, zurück zum Bau.
      */
-    private void tollen(Wahrnehmung w)
+    private void tollSchritt(Wahrnehmung w)
     {
         double vomBau = Math.hypot(bauX - w.x(), bauY - w.y());
         if (vomBau > WELPEN_RADIUS)
@@ -407,12 +632,6 @@ public class FuchsAgent
             umwelt.bewegeZu(id, w.x(), w.y()).get();   // einen Tick sitzen bleiben
     }
 
-    /** ABWANDERN: Kein Platz für einen eigenen Bau – direkt zum Rand, dort verlässt er die Karte. */
-    private void zumRand(Wahrnehmung w)
-    {
-        umwelt.bewegeZu(id, bauX, bauY).get();
-    }
-
     // ------------------------------------------------------------------
     // Entscheidungshilfen
     // ------------------------------------------------------------------
@@ -429,13 +648,19 @@ public class FuchsAgent
         bauX = w.bauX();
         bauY = w.bauY();
         bekannteBuesche.clear();
-        versteck = null;
         suchZielX = Float.NaN;
         suchZielY = Float.NaN;
         if (w.abwandern())
             System.out.printf("Fuchs %d findet keinen freien Bauplatz und wandert ab%n", id);
         else
             System.out.printf("Fuchs %d verlässt den Bau der Mutter und zieht nach (%.0f | %.0f)%n", id, bauX, bauY);
+        versteck.set(null);   // Lauerplatz gehört zum alten Revier
+    }
+
+    /** Liegt er gerade auf seinem Lauerplatz (und darf noch warten)? */
+    private boolean aufDerLauer(Wahrnehmung w)
+    {
+        return versteck.get() != null && amLauerplatz(w) && lauerTicks < LAUER_MAX_MIT_HASE;
     }
 
     private boolean amLauerplatz(Wahrnehmung w)

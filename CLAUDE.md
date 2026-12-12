@@ -54,7 +54,7 @@ feldflur/
     SchnappschussKanal    volatile Übergabe Umwelt -> Grafik
   agenten/
     HasenAgent.java       Subsumption
-    FuchsAgent.java       Microagent mit if/else (soll noch BDI werden, s. Roadmap)
+    FuchsAgent.java       BDI-Agent (Jadex BDI: Beliefs, Goals, Plans, Deliberation)
   gui/
     FeldflurAnzeige.java  libGDX: Feld füllt das Fenster (1000 x 600), Tasten
     Menue.java            aufklappbares Menü oben links (drei Striche / Taste M):
@@ -110,7 +110,29 @@ feldflur/
 - L2 Partner suchen: nur paarungsbereite Männchen → zum nächsten bereiten Weibchen, `paaren`
 - L3 Streifen: zufällig 3 m
 
-**Fuchs** (Microagent, soll BDI werden):
+**Fuchs – BDI** (Jadex `@BDIAgent`, seit 12.12.2026):
+- **Beliefs** (`@Belief Val<...>`): `phase` (WELPE/ERWACHSEN/ABWANDERER), `haseInSicht`, `versteck`
+  (Busch, vor dem er lauert). Weiteres Wissen als normale Felder (Bau, Büsche, letzte Sichtung).
+- **Goals** (innere Klassen) → **Plans** (Methoden mit `@Plan(trigger=...)`):
+  `SattWerden` (Top-Level, nie erreicht) → `revierAbsuchen`;
+  `HaseJagen` (entsteht bei `haseInSicht`, erreicht wenn keiner mehr in Sicht, WhenFailed) →
+  `ausDerLauer` (Plan A, scheitert wenn nicht auf der Lauer oder nach zu langem Warten) / `hetzjagd` (Plan B);
+  `HaseAuflauern` (entsteht bei `versteck != null`) → `lauern`;
+  `AmBauBleiben` (Welpe) → `tollen`; `Abwandern` → `zumRand`.
+- **Deliberation** über `inhibits`: Welpe/Abwandern > HaseJagen > HaseAuflauern > SattWerden.
+- Jeder Plan läuft in Runden: `nimmWahr(plan)` (Beliefs setzen zwischen `startAtomic`/`endAtomic`,
+  dort bricht Jadex ggf. ab) → eine Handlung → `.get()` auf das Tick-Future.
+- **Jadex-Beta-Fallen:** (1) Ziele, die per `@GoalDropCondition` enden, geben unterdrückte Ziele
+  nicht wieder frei → immer `@GoalTargetCondition` nehmen. (2) Parameter von
+  `@GoalCreationCondition` werden **per Typ** zugeordnet → auslösende Beliefs brauchen verschiedene
+  Typen. (3) `ExcludeMode.Never` wählt einen gescheiterten Plan immer wieder → für Ziele mit
+  Ersatzplan `WhenFailed`.
+
+- Test nach dem Umbau (40/2, 25 m, 5 J., 3 Läufe): Füchse 5–6 im 1. Sommer, Hasen im 2. Jahr
+  4–13, Füchse in allen 3 Läufen bis März J3 ausgestorben, Hasen erholen sich auf 45–71.
+  Entspricht dem Bild vor dem Umbau (dort 2 von 3 Läufen ausgestorben).
+
+Verhalten (unverändert aus der Microagent-Version übernommen):
 - **Ruht nie** (Fritz' Vorgabe: der Fuchs jagt immer, auch satt); SUCHEN im Revier (30 m um den Bau) in Etappen;
   JAGEN mit Fluchtweg-Abschneiden; LAUERN (35 %, 7 m vor dem Busch, in dem ein Hase
   verschwand; 7 s ohne / 15 s mit Hase in Sicht; danach 60 Runden Lauerpause);
@@ -213,11 +235,9 @@ Testergebnis ohne Füchse (3 Läufe, 11.12.2026): 20 → 42–44 → 92–101 �
   Mehr (0.15) → Füchse verhungern, solange sie sich nicht fortpflanzen (Stufe 5).
   Nach Stufe 5 neu abstimmen.
 
-### Fuchs auf BDI umbauen
-- Im Designdokument steht **Fuchs = BDI** (Ziel „SattWerden“, Unterziele Revier absuchen,
-  Hase verfolgen, Jäger meiden; später auch „Nachwuchs“). Aktuell if/else-Microagent.
-  Das Verhalten existiert schon und muss in Ziele/Pläne/Beliefs überführt werden
-  (Blatt 5: Jadex BDI). **Größte Lücke gegenüber dem Designdokument.**
+### Fuchs auf BDI umbauen (umgesetzt, 12.12.2026)
+- Siehe „Fuchs – BDI“ oben. Offen aus dem Designdokument: Unterziel „Jäger meiden“ (braucht
+  den Jäger) und „Nachwuchs“ als eigenes Ziel (Wurf entscheidet bisher die Welt).
 
 ### Landwirt
 - Reaktiver Agent mit Task-Modell nach Kalender: **Mahd** (tötet Junghasen in der
