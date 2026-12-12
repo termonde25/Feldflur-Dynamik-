@@ -34,7 +34,7 @@ public class Start
         // libGDX läuft im main-Thread und blockiert, bis das Fenster geschlossen wird
         Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
         config.setTitle("Feldflur-Dynamik");
-        config.setWindowedMode(1000, 600 + FeldflurAnzeige.LEISTE_HOEHE);  // Feld + Statusleiste
+        config.setWindowedMode(1000, 600);   // Feld 100 x 60 m -> 10 Pixel pro Meter
         config.setForegroundFPS(60);
         new Lwjgl3Application(new FeldflurAnzeige(kanal, umweltHandle, umwelt), config);
 

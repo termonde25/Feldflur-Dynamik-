@@ -15,12 +15,13 @@ Prädation, Landwirtschaft/Mahd, Witterung – Quelle: Deutscher Jagdverband)
   Emergenz, Stigmergie, Körper/Gehirn-Trennung). Keine Romane, aber das Warum gehört dazu.
 - **In kleinen Stufen arbeiten:** erst Design kurz besprechen (Fragen klären), dann
   umsetzen, kompilieren (`./gradlew build`), testen, dann Commit-Nachricht vorschlagen.
-- Fritz testet visuell mit `./gradlew run` (Tempo x5 mit Taste 3). Sag ihm immer,
+- Fritz testet visuell mit `./gradlew run` (Tempo x5 mit Taste 3 oder im Menü). Sag ihm immer,
   **woran er im Fenster/in der Konsole erkennt**, dass die Änderung funktioniert.
 - Zahlen (Geburtenrate, Hunger …) **mit einem Testlauf ohne Grafik prüfen**, bevor
   sie übernommen werden (siehe „Testen“ unten), und Ergebnisse als kleine Tabelle zeigen.
-- Texte in der libGDX-Anzeige **ohne Umlaute** (Standardschrift kann sie nicht):
-  „Fuechse“, „Fruehling“, „traechtig“.
+- Texte im Menü dürfen **Umlaute** haben (Schrift Inter über gdx-freetype, siehe
+  `gui/Schriften.java`). `Kalender`/`Jahreszeit` liefern noch ASCII („Maerz“, „Fruehling“) –
+  `Menue` ersetzt das für die Anzeige. Konsolenausgaben und Commit-Nachrichten weiter ohne Umlaute.
 - Code-Stil: Allman-Klammern (`{` auf eigener Zeile), Javadoc auf Deutsch,
   Konstanten mit Einheit/Bedeutung im Kommentar (z. B. „200 Ticks = 10 s“).
 
@@ -28,7 +29,8 @@ Prädation, Landwirtschaft/Mahd, Witterung – Quelle: Deutscher Jagdverband)
 
 ## Technik
 
-- Java 21, Gradle (Wrapper `./gradlew`), Jadex **5.0-beta16**, libGDX **1.14.2**
+- Java 21, Gradle (Wrapper `./gradlew`), Jadex **5.0-beta16**, libGDX **1.14.2** + gdx-freetype
+- Schrift: `src/main/resources/schrift/Inter-*.ttf` (SIL Open Font License, Lizenz liegt daneben)
 - Start: `./gradlew run` → `feldflur.Start`
 - macOS, VS Code
 
@@ -54,7 +56,12 @@ feldflur/
     HasenAgent.java       Subsumption
     FuchsAgent.java       Microagent mit if/else (soll noch BDI werden, s. Roadmap)
   gui/
-    FeldflurAnzeige.java  libGDX: Feld oben, Statusleiste (2 Zeilen) unten
+    FeldflurAnzeige.java  libGDX: Feld füllt das Fenster (1000 x 600), Tasten
+    Menue.java            aufklappbares Menü oben links (drei Striche / Taste M):
+                          Datum, Pause- und Tempo-Knöpfe, Bestand, Zähler.
+                          Immediate Mode: Knöpfe prüfen Klicks beim Zeichnen; Texte
+                          werden gesammelt und nach den Flächen geschrieben
+    Schriften.java        erzeugt scharfe Schriften (FreeType, Größe x Pixeldichte)
 ```
 
 **Grundprinzipien – bitte beibehalten:**

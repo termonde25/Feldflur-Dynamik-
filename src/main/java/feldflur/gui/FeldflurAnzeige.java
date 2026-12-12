@@ -3,9 +3,8 @@ package feldflur.gui;
 import com.badlogic.gdx.ApplicationAdapter;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
+import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.OrthographicCamera;
-import com.badlogic.gdx.graphics.g2d.BitmapFont;
-import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.HdpiUtils;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
@@ -23,19 +22,16 @@ import jadex.core.IComponentHandle;
  * libGDX-Fenster. Zeichnet nur den aktuellen Schnappschuss,
  * greift nie direkt auf Welt oder Agenten zu.
  *
- * Aufteilung des Fensters:
- *   oben  – das Feld (100 x 60 m), Grasfarbe je nach Jahreszeit
- *   unten – Statusleiste (2 Zeilen): Datum, Bestand, Tastenhilfe / Geburten, Tote
+ * Das Feld (100 x 60 m) füllt das ganze Fenster. Oben links liegt das
+ * aufklappbare Menü (siehe {@link Menue}): Datum, Steuerung, Bestand, Legende.
  *
  * Tasten:
  *   Leertaste – Pause an/aus
  *   1 / 2 / 3 – Tempo x1 / x2 / x5
+ *   M         – Menü auf/zu, Esc – Menü zu
  */
 public class FeldflurAnzeige extends ApplicationAdapter
 {
-    /** Höhe der Statusleiste in Pixeln (Start.java macht das Fenster entsprechend höher). */
-    public static final int LEISTE_HOEHE = 46;   // zwei Textzeilen
-
     private final SchnappschussKanal kanal;
 
     /** Zum Steuern der Umwelt – Befehle laufen über das Handle in den Agenten-Thread. */
@@ -43,11 +39,11 @@ public class FeldflurAnzeige extends ApplicationAdapter
     private final UmweltAgent umwelt;
 
     private OrthographicCamera kamera;        // Feld: rechnet in Metern
-    private OrthographicCamera leistenKamera; // Statusleiste: rechnet in Pixeln
+    private OrthographicCamera uiKamera;      // Menü: rechnet in Pixeln
     private ShapeRenderer stift;
     private SpriteBatch textStift;
-    private BitmapFont schrift;
-    private final GlyphLayout textMass = new GlyphLayout();   // misst Textbreiten
+    private Schriften schriften;
+    private Menue menue;
 
     public FeldflurAnzeige(SchnappschussKanal kanal, IComponentHandle umweltHandle, UmweltAgent umwelt)
     {
@@ -63,20 +59,33 @@ public class FeldflurAnzeige extends ApplicationAdapter
         kamera = new OrthographicCamera();
         kamera.setToOrtho(false, Welt.SPALTEN * Welt.ZELLE, Welt.ZEILEN * Welt.ZELLE);
 
-        // Statusleiste: volle Fensterbreite x LEISTE_HOEHE Pixel
-        leistenKamera = new OrthographicCamera();
-        leistenKamera.setToOrtho(false, Gdx.graphics.getWidth(), LEISTE_HOEHE);
+        // Menü: ganzes Fenster in Pixeln
+        uiKamera = new OrthographicCamera();
+        uiKamera.setToOrtho(false, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
 
         stift = new ShapeRenderer();
         textStift = new SpriteBatch();
-        schrift = new BitmapFont();                    // eingebaute Standardschrift
-        schrift.setColor(0.93f, 0.89f, 0.75f, 1);      // helles Sandbeige
+        schriften = new Schriften();                   // scharfe TTF-Schrift (Inter)
+
+        // Menü-Befehle laufen wie die Tasten über scheduleStep in den Agenten-Thread
+        menue = new Menue(new Menue.Steuerung()
+        {
+            public void schaltePause()
+            {
+                umweltHandle.scheduleStep(() -> umwelt.schaltePause());
+            }
+
+            public void setzeTempo(int stufe)
+            {
+                umweltHandle.scheduleStep(() -> umwelt.setzeTempo(stufe));
+            }
+        }, schriften);
     }
 
     @Override
     public void resize(int breite, int hoehe)
     {
-        leistenKamera.setToOrtho(false, breite, LEISTE_HOEHE);
+        uiKamera.setToOrtho(false, breite, hoehe);
     }
 
     @Override
@@ -84,7 +93,7 @@ public class FeldflurAnzeige extends ApplicationAdapter
     {
         pruefeTasten();
 
-        // Hintergrund = Farbe der Leiste (dunkles Olivgrün, passend zu den Hecken)
+        // Hintergrund: dunkles Olivgrün (sieht man nur, wenn das Fenster anders geformt ist)
         ScreenUtils.clear(0.16f, 0.20f, 0.12f, 1);
 
         Schnappschuss s = kanal.hole();
@@ -94,13 +103,17 @@ public class FeldflurAnzeige extends ApplicationAdapter
         int breite = Gdx.graphics.getWidth();
         int hoehe = Gdx.graphics.getHeight();
 
-        // Oberer Bereich: das Feld
-        HdpiUtils.glViewport(0, LEISTE_HOEHE, breite, hoehe - LEISTE_HOEHE);
+        // Das Feld über das ganze Fenster
+        HdpiUtils.glViewport(0, 0, breite, hoehe);
         zeichneFeld(s);
 
-        // Unterer Bereich: die Statusleiste
-        HdpiUtils.glViewport(0, 0, breite, LEISTE_HOEHE);
-        zeichneLeiste(s, breite);
+        // Darüber das Menü (mit Transparenz)
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        uiKamera.update();
+        stift.setProjectionMatrix(uiKamera.combined);
+        textStift.setProjectionMatrix(uiKamera.combined);
+        menue.zeichne(s, stift, textStift, breite, hoehe);
     }
 
     /**
@@ -119,6 +132,10 @@ public class FeldflurAnzeige extends ApplicationAdapter
             umweltHandle.scheduleStep(() -> umwelt.setzeTempo(1));
         if (Gdx.input.isKeyJustPressed(Input.Keys.NUM_3))
             umweltHandle.scheduleStep(() -> umwelt.setzeTempo(2));
+        if (Gdx.input.isKeyJustPressed(Input.Keys.M))
+            menue.umschalten();
+        if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE))
+            menue.schliessen();
     }
 
     /** Raster, Baue, Hasen und Füchse – in Metern. */
@@ -329,58 +346,11 @@ public class FeldflurAnzeige extends ApplicationAdapter
         stift.setColor(r, g, b, 1);
     }
 
-    /** Statusleiste unter dem Feld (zwei Zeilen) – in Pixeln. */
-    private void zeichneLeiste(Schnappschuss s, int breite)
-    {
-        int hasen = s.hasenXY().length / 2;
-        int jungeHasen = 0;
-        for (boolean j : s.hasenJung())
-            if (j)
-                jungeHasen++;
-        int welpen = 0;
-        for (boolean w : s.fuchsWelpe())
-            if (w)
-                welpen++;
-
-        // Zeile 1 links: Datum und Bestand
-        String oben = String.format(
-            "Jahr %d  %s (%s)      Hasen %d (davon %d jung, %d traechtig)    Fuechse %d (davon %d Welpen)",
-            Kalender.jahr(s.tick()),
-            Kalender.monatsName(s.tick()),
-            Kalender.jahreszeit(s.tick()).anzeige,
-            hasen, jungeHasen, s.traechtig(),
-            s.fuchsXY().length / 2, welpen);
-
-        // Zeile 2 links: Geburten und Todesursachen
-        String unten = String.format(
-            "Geboren %d   Abgewandert %d   Tote: %d gefressen, %d verhungert, %d alt, %d verwaist",
-            s.geboren(), s.abgewandert(), s.gefressen(), s.verhungert(), s.altersschwach(), s.verwaist());
-
-        // Zeile 1 rechts: Zustand und kurze Tastenhilfe
-        String zustand = s.pausiert() ? "PAUSE" : "x" + s.tempo();
-        String rechts = zustand + "    Leertaste: Pause   1/2/3: Tempo";
-        textMass.setText(schrift, rechts);
-        float rechtsBreite = textMass.width;
-
-        // y = Oberkante des Textes; zwei Zeilen gleichmäßig verteilt
-        float zeilenAbstand = LEISTE_HOEHE / 2f;
-        float yOben = LEISTE_HOEHE - zeilenAbstand / 2f + schrift.getCapHeight() / 2f;
-        float yUnten = zeilenAbstand / 2f + schrift.getCapHeight() / 2f;
-
-        leistenKamera.update();
-        textStift.setProjectionMatrix(leistenKamera.combined);
-        textStift.begin();
-        schrift.draw(textStift, oben, 12, yOben);
-        schrift.draw(textStift, unten, 12, yUnten);
-        schrift.draw(textStift, rechts, breite - rechtsBreite - 12, yOben);
-        textStift.end();
-    }
-
     @Override
     public void dispose()
     {
         stift.dispose();
         textStift.dispose();
-        schrift.dispose();
+        schriften.dispose();
     }
 }

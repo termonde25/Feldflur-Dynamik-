@@ -29,6 +29,9 @@ dependencies {
     implementation 'com.badlogicgames.gdx:gdx:1.14.2'
     implementation 'com.badlogicgames.gdx:gdx-backend-lwjgl3:1.14.2'
     implementation 'com.badlogicgames.gdx:gdx-platform:1.14.2:natives-desktop'
+    // Scharfe Schrift aus einer TTF-Datei (statt der eingebauten Pixelschrift)
+    implementation 'com.badlogicgames.gdx:gdx-freetype:1.14.2'
+    implementation 'com.badlogicgames.gdx:gdx-freetype-platform:1.14.2:natives-desktop'
 }
 
 tasks.withType(JavaCompile).configureEach {
